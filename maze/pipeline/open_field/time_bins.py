@@ -1,8 +1,8 @@
 """Equal-width time bins for an open-field session (one video).
 
 The row grain of the frailty feature table is one bin, not a maze ``interval``
-(``run`` / ``wait``). ``bin_width_s`` is a parameter: 600 s is the first-10 vs
-last-10 contrast; 300 s is the same table with finer bins.
+(``run`` / ``wait``). ``bin_width_s`` is the **maximum** bin duration (e.g. 600 s);
+a final partial bin is kept when its length is at least ``min_bin_duration_s``.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from dataclasses import dataclass
 BIN_WIDTH_10MIN_S = 600.0
 BIN_WIDTH_5MIN_S = 300.0
 DEFAULT_TAIL_SLOP_S = 2.0
+DEFAULT_MIN_BIN_DURATION_S = 60.0
 
 
 @dataclass(frozen=True)
@@ -31,43 +32,53 @@ def equal_width_bins(
     duration_s: float,
     bin_width_s: float,
     *,
+    min_bin_duration_s: float = DEFAULT_MIN_BIN_DURATION_S,
     tail_slop_s: float = DEFAULT_TAIL_SLOP_S,
 ) -> list[TimeBin]:
-    """Partition ``[0, duration_s]`` into bins of width ``bin_width_s`` starting at 0.
+    """Partition ``[0, duration_s]`` into bins of at most ``bin_width_s`` starting at 0.
 
-    A remainder shorter than ``tail_slop_s`` is absorbed into the previous bin so a
-    1200.05 s file at 600 s still yields two bins. A longer remainder is left out:
-    it is not a bin and it is not the "last 10 min."
+    Full-width bins are always kept. A final remainder is:
+
+    - **kept** as its own bin when ``remainder >= min_bin_duration_s``
+    - **absorbed** into the previous bin when ``0 < remainder <= tail_slop_s``
+      (tiny encoder overshoot, e.g. 1200.05 s)
+    - **dropped** when ``tail_slop_s < remainder < min_bin_duration_s``
     """
     if bin_width_s <= 0:
         raise ValueError(f"bin_width_s must be positive, got {bin_width_s}")
+    if min_bin_duration_s < 0:
+        raise ValueError(f"min_bin_duration_s must be non-negative, got {min_bin_duration_s}")
     if tail_slop_s < 0:
         raise ValueError(f"tail_slop_s must be non-negative, got {tail_slop_s}")
+    # Toy / fine bins: never require a partial longer than the max bin itself.
+    min_bin_duration_s = min(float(min_bin_duration_s), float(bin_width_s))
     if duration_s <= 0:
         return []
 
     bins: list[TimeBin] = []
     index = 0
-    while True:
-        t0 = index * bin_width_s
-        if t0 >= duration_s:
-            break
-        t1 = t0 + bin_width_s
-        if t1 <= duration_s + 1e-9:
-            bins.append(TimeBin(bin_index=index, t0_s=t0, t1_s=min(t1, duration_s)))
+    t0 = 0.0
+    while t0 < duration_s - 1e-12:
+        remaining = duration_s - t0
+        if remaining >= bin_width_s - 1e-9:
+            t1 = t0 + bin_width_s
+            # Absorb tiny overshoot into this full bin when it would be the end.
+            if duration_s - t1 <= tail_slop_s:
+                t1 = duration_s
+            bins.append(TimeBin(bin_index=index, t0_s=t0, t1_s=t1))
             index += 1
+            t0 = t1
             continue
-        partial = duration_s - t0
-        if bins and partial <= tail_slop_s:
+
+        # Partial final segment.
+        if remaining >= min_bin_duration_s - 1e-9:
+            bins.append(TimeBin(bin_index=index, t0_s=t0, t1_s=duration_s))
+        elif bins and remaining <= tail_slop_s + 1e-9:
             previous = bins[-1]
             bins[-1] = TimeBin(previous.bin_index, previous.t0_s, duration_s)
+        # else: drop short remainder / short-only session
         break
 
-    if bins:
-        tail = duration_s - bins[-1].t1_s
-        if 0 < tail <= tail_slop_s:
-            previous = bins[-1]
-            bins[-1] = TimeBin(previous.bin_index, previous.t0_s, duration_s)
     return bins
 
 

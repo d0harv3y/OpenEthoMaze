@@ -264,7 +264,7 @@ Supported+Unsupported sum when locking FI (document here when chosen).
 | Window | `integration_window` | 15 | Frames half-width; scale with fps |
 | Train | `epochs`, `batch_size`, dropouts | 10, 32, 0.4/0.3 | Match Sturman until ablations |
 | Bout | `avgbool_window` | 10 | Post-class smooth |
-| Arena | floor quad | required for P1/P2 | Same `floor_quads.csv` as frailty metrics |
+| Arena | floor quad | required for P1/P2 | Same `floor_quads.csv` as frailty metrics; lab OF is **40 × 40 cm** (see frailty INFO) |
 | Optional | `cebra` | off | Fig. 4 path only |
 
 ---
@@ -347,8 +347,9 @@ Test 42 is close (pred 187 s vs DOH 190 s) but counts/frame labels still drift.
 → `pred_<video>_majority.csv` (`mlp_ensemble.py`); labeler auto-loads majority
 first. Cohort predict: `--videos all` (labels optional). Tie-break → Furkan.
 
-**Goal C init (b, later):** one **all-raters pooled** Sturman MLP and/or light
-softmax ensemble as fine-tune init — not required for HITL labeling.
+**Goal C init (b):** ``scripts/run_davis_finetune.py`` — all-raters pooled Sturman
+MLP → fine-tune on Davis DOH; LOOCV metrics in ``runs/davis_finetune/``; labeler
+preds ``base_transfer_pred/pred_<video>_pooled_ft.csv`` (auto-preferred over majority).
 
 **Claim type:** validation (domain check) — transfer alone is **not** enough
 for FI `rear_ml_*`; expect Goal C fine-tune / train-on-Davis.

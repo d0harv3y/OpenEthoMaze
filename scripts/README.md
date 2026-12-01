@@ -55,6 +55,7 @@ Per [docs/rescue_plan.md](../docs/rescue_plan.md) § Scripts classification.
 | **Maintained (shim)** | `of_overlay_pose.py` | Paint SuperAnimal HDF5 keypoints onto a raw or wide-mask mp4 |
 | **Maintained (shim)** | `of_overlay_metrics.py` | Pose overlay plus running Parks/Whitehead 7 counters (eye QC) |
 | **Maintained (shim)** | `of_feature_table.py` | Parks/Whitehead OF frailty scalars (7 video items + thigmotaxis; px until scale) |
+| **Promoted** | `maze-of-frailty-export` | Dual PI export: AnyMaze + Parks rearing (A) / full OEM session table (B); needs `openpyxl` via `--extra dev` |
 | **Demo** | `demos/langfuse_demo.py` → `maze-langfuse-demo` | Langfuse trace demo; not for production pipelines |
 | **Frozen** | `archive/**` | Legacy one-offs; do not extend or install |
 

@@ -73,6 +73,12 @@ def main() -> int:
     parser.add_argument("--out", type=Path, required=True, help="Output CSV")
     parser.add_argument("--quad-csv", type=Path, default=None, help="floor_quads.csv for thigmotaxis / rear wall gate")
     parser.add_argument("--bin-width-s", type=float, default=BIN_WIDTH_10MIN_S)
+    parser.add_argument(
+        "--min-bin-duration-s",
+        type=float,
+        default=60.0,
+        help="Keep a final partial bin only if its duration is at least this (default 60 s)",
+    )
     parser.add_argument("--likelihood-min", type=float, default=DEFAULT_LIKELIHOOD_MIN)
     parser.add_argument(
         "--no-interpolate-gaps",
@@ -114,6 +120,8 @@ def main() -> int:
     args = parser.parse_args()
     if args.bin_width_s <= 0:
         parser.error("--bin-width-s must be positive")
+    if args.min_bin_duration_s < 0:
+        parser.error("--min-bin-duration-s must be non-negative")
     if args.min_bout_frames < 1 or args.rear_min_frames < 1:
         parser.error("bout / rear min frames must be >= 1")
     if args.move_start_speed_px_s < args.move_stop_speed_px_s and args.immobile_speed_px_s is None:
@@ -137,6 +145,7 @@ def main() -> int:
         fps=fps,
         duration_s=duration_s,
         bin_width_s=args.bin_width_s,
+        min_bin_duration_s=args.min_bin_duration_s,
         nose_xy=nose_xy,
         tail_xy=tail_xy,
         nose_likelihood=nose_lik,

@@ -24,11 +24,11 @@ def discover_mlp_pred(
     video_id: str,
     *,
     pred_dir: Path | str | None = None,
-    preferred: tuple[str, ...] = ("majority", "Furkan", "Jin", "Oliver"),
+    preferred: tuple[str, ...] = ("pooled_ft", "majority", "Furkan", "Jin", "Oliver"),
 ) -> Path | None:
     """Find ``pred_<video>_<tag>.csv`` (spaces OK in video id).
 
-    Default preference: HITL **majority** vote, then Furkan (best solo transfer).
+    Default preference: Davis fine-tune ``pooled_ft``, then HITL majority, then Furkan.
     """
     root = Path(pred_dir) if pred_dir else _DEFAULT_PRED_DIR
     if not root.is_dir():

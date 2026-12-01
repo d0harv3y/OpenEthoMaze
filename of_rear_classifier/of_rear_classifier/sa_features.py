@@ -37,8 +37,9 @@ def load_sa_video_features(
     video_stem: str | None = None,
     individual: str = "animal0",
     likelihood_cutoff: float = DEFAULT_SA_LIKELIHOOD_CUTOFF,
+    zscore: bool = True,
 ) -> tuple[np.ndarray, dict]:
-    """Return z-scored ``(T, 22)`` features and meta for one SA-TVM recording."""
+    """Return ``(T, 22)`` Sturman skeleton features (optionally z-scored) + meta."""
     from maze.pipeline.open_field.dlc_h5 import bodypart_xy_likelihood, read_pose_table
 
     h5_path = Path(h5_path)
@@ -53,12 +54,13 @@ def load_sa_video_features(
     in_nose = point_in_polygon(parts["nose"], verts)
     in_head = point_in_polygon(parts["head_midpoint"], verts)
     feat = skeleton_features(parts, in_arena_nose=in_nose, in_arena_head=in_head)
-    feat_z = zscore_skeleton(feat)
+    out = zscore_skeleton(feat) if zscore else feat
     meta = {
         "h5_path": str(h5_path),
         "video_stem": stem,
-        "n_frames": int(feat_z.shape[0]),
+        "n_frames": int(out.shape[0]),
         "likelihood_cutoff": float(likelihood_cutoff),
         "arena_vertices": verts,
+        "zscore": bool(zscore),
     }
-    return feat_z, meta
+    return out, meta

@@ -18,13 +18,13 @@ Provisional thresholds (must be locked before claiming an FI)::
     max_gap_frames                 max NaN run to interpolate (OEM TRACE_MAX_GAP)
     trace_smooth                   OEM moving-average after interp
     trace_smooth_window            smooth window (frames; odd ≥ 3)
-    move_start_speed_px_s          enter-moving hysteresis (OEM-style)
-    move_stop_speed_px_s           exit-moving hysteresis (start > stop)
+    move_start_speed_px_s          enter-moving hysteresis (AnyMaze dial-in: 20)
+    move_stop_speed_px_s           exit-moving hysteresis (start ≥ stop; 10)
     move_entry_debounce_frames     consecutive above-start frames to enter
     move_exit_debounce_frames      consecutive below-stop frames to exit
     move_speed_median_window       median filter on inbound step before state
-    min_bout_frames                drop move bouts shorter than this
-    inter_bout_gap_frames          merge move bouts separated by shorter gaps
+    min_bout_frames                drop move bouts shorter than this (35)
+    inter_bout_gap_frames          merge move bouts separated by shorter gaps (60)
     rear_length_frac               nose–tail_base ≤ this × median length
     rear_max_speed_px_s            max center translation during rear proxy
     rear_min_angle_deg             min nose–center–tail_base angle (rejects curled grooming)
@@ -45,7 +45,11 @@ from maze.pipeline.defaults import (
     TRACE_MAX_GAP_FRAMES,
     TRACE_SMOOTHING_WINDOW,
 )
-from maze.pipeline.open_field.time_bins import TimeBin, equal_width_bins
+from maze.pipeline.open_field.time_bins import (
+    DEFAULT_MIN_BIN_DURATION_S,
+    TimeBin,
+    equal_width_bins,
+)
 from maze.pipeline.tracking.trace_processing import TraceProcessingParams, process_xy_trace
 
 DEFAULT_LIKELIHOOD_MIN = 0.6
@@ -53,14 +57,14 @@ DEFAULT_INTERPOLATE_GAPS = True
 DEFAULT_MAX_GAP_FRAMES = TRACE_MAX_GAP_FRAMES
 DEFAULT_TRACE_SMOOTH = TRACE_APPLY_SMOOTHING
 DEFAULT_TRACE_SMOOTH_WINDOW = TRACE_SMOOTHING_WINDOW
-# Movement hysteresis mirrors maze.pipeline.defaults (start ~2× stop) in px/s.
-DEFAULT_MOVE_START_SPEED_PX_S = 8.0
-DEFAULT_MOVE_STOP_SPEED_PX_S = 4.0
+# Movement hysteresis: dialed vs AnyMaze Open field (pilot n=40; start≈2× stop).
+DEFAULT_MOVE_START_SPEED_PX_S = 20.0
+DEFAULT_MOVE_STOP_SPEED_PX_S = 10.0
 DEFAULT_MOVE_ENTRY_DEBOUNCE_FRAMES = 3
 DEFAULT_MOVE_EXIT_DEBOUNCE_FRAMES = 3
 DEFAULT_MOVE_SPEED_MEDIAN_WINDOW = 3
-DEFAULT_MIN_BOUT_FRAMES = 4
-DEFAULT_INTER_BOUT_GAP_FRAMES = 4
+DEFAULT_MIN_BOUT_FRAMES = 35
+DEFAULT_INTER_BOUT_GAP_FRAMES = 60
 # Backward-compatible alias: old single gate ≈ stop threshold.
 DEFAULT_IMMOBILE_SPEED_PX_S = DEFAULT_MOVE_STOP_SPEED_PX_S
 DEFAULT_REAR_LENGTH_FRAC = 0.75
@@ -80,6 +84,7 @@ class BinFeatures:
     t0_s: float
     t1_s: float
     bin_width_s: float
+    bin_duration_s: float
     n_frames: int
     n_trusted: int
     # Parks / Whitehead #1–7 (px until scale; rearing = proxy)
@@ -115,6 +120,7 @@ def _nan_row(
         t0_s=bin_.t0_s,
         t1_s=bin_.t1_s,
         bin_width_s=bin_width_s,
+        bin_duration_s=float(bin_.duration_s),
         n_frames=n_frames,
         n_trusted=n_trusted,
         path_length_px=nan,
@@ -403,29 +409,58 @@ def max_move_bout_distance(step_px: np.ndarray, moving: np.ndarray, *, min_bout_
     return best if found else 0.0
 
 
-def meander_deg_per_px(xy: np.ndarray, trusted: np.ndarray, step_px: np.ndarray) -> float:
-    """Sum of absolute heading changes (deg) divided by path length (px). Parks #5."""
+def meander_deg_per_px(
+    xy: np.ndarray,
+    trusted: np.ndarray,
+    step_px: np.ndarray,
+    moving: np.ndarray,
+) -> float:
+    """Sum of absolute heading changes (deg) / moving path (px). Parks #5.
+
+    Each step is one inter-frame centroid displacement. A step contributes only when
+    both endpoints are trusted, ``step > 0``, and **both frames are moving** (same
+    hysteresis gate as Parks #1 path length), so immobility jitter does not inflate
+    tortuosity. Per-turn ``|Δheading|`` is wrapped into ``[0°, 180°]`` (Whitehead
+    “change in direction … from 0° to 180°”).
+    """
     points = np.asarray(xy, dtype=np.float64)
     trust = np.asarray(trusted, dtype=bool)
     step = np.asarray(step_px, dtype=np.float64)
-    headings: list[float] = []
+    mov = np.asarray(moving, dtype=bool)
+    if len(points) != len(trust) or len(points) != len(step) or len(points) != len(mov):
+        raise ValueError("xy, trusted, step_px, and moving length mismatch")
     path = 0.0
+    turn = 0.0
+    prev_heading: float | None = None
+    prev_i: int | None = None
     for i in range(1, len(points)):
-        if not (trust[i] and trust[i - 1] and np.isfinite(step[i]) and step[i] > 0):
+        ok = (
+            trust[i]
+            and trust[i - 1]
+            and mov[i]
+            and mov[i - 1]
+            and np.isfinite(step[i])
+            and step[i] > 0
+        )
+        if not ok:
+            # Break heading chain across gaps / immobility (no phantom turns).
+            prev_heading = None
+            prev_i = None
             continue
         delta = points[i] - points[i - 1]
-        headings.append(float(np.degrees(np.arctan2(delta[1], delta[0]))))
+        heading = float(np.degrees(np.arctan2(delta[1], delta[0])))
         path += float(step[i])
-    if path <= 0 or len(headings) < 2:
-        return 0.0 if path == 0 and trust.any() else float("nan")
-    turn = 0.0
-    for a, b in zip(headings[:-1], headings[1:]):
-        d = b - a
-        while d > 180.0:
-            d -= 360.0
-        while d < -180.0:
-            d += 360.0
-        turn += abs(d)
+        if prev_heading is not None and prev_i is not None and i == prev_i + 1:
+            d = heading - prev_heading
+            while d > 180.0:
+                d -= 360.0
+            while d < -180.0:
+                d += 360.0
+            turn += abs(d)
+        prev_heading = heading
+        prev_i = i
+    if path <= 0:
+        return 0.0 if trust.any() else float("nan")
     return float(turn / path)
 
 
@@ -656,7 +691,7 @@ def summarize_bin(
     speed_full = frame_speeds_px_s(xy_p, trusted_full, fps)
     speed_b = speed_full[idx]
 
-    path, step = path_and_steps(xy_b, trusted)
+    _, step = path_and_steps(xy_b, trusted)  # Parks #1 uses moving-only path below.
     moving = moving_mask(
         step,
         trusted,
@@ -670,6 +705,14 @@ def summarize_bin(
         inter_bout_gap_frames=inter_bout_gap_frames,
         immobile_speed_px_s=immobile_speed_px_s,
     )
+    # Parks #1: sum inbound steps on moving frames only (immobile jitter excluded).
+    move_steps = step[moving & np.isfinite(step)]
+    if move_steps.size:
+        path = float(np.sum(move_steps))
+    elif trusted.any():
+        path = 0.0
+    else:
+        path = float("nan")
     bin_dur = max(bin_.t1_s - bin_.t0_s, 0.0)
     move_frames = int(moving.sum())
     move_duration = move_frames / fps
@@ -683,12 +726,12 @@ def summarize_bin(
 
     finite_speed = speed_b[moving & np.isfinite(speed_b)]
     mean_active = float(np.mean(finite_speed)) if finite_speed.size else float("nan")
-    # Parks #6 "average velocity … over" the trial ≈ path / wall-clock duration.
+    # Parks #6 "average velocity … over" the trial ≈ moving-only path / wall-clock.
     mean_speed = float(path / bin_dur) if bin_dur > 0 and np.isfinite(path) else float("nan")
 
     # Bout length already enforced inside moving_mask; keep min_bout_frames=1 here.
     max_bout = max_move_bout_distance(step, moving, min_bout_frames=1)
-    meander = meander_deg_per_px(xy_b, trusted, step)
+    meander = meander_deg_per_px(xy_b, trusted, step, moving)
     frac_interp = float(np.mean(interpolated)) if interpolated.size else float("nan")
 
     if nose_xy is None or tail_xy is None or nose_likelihood is None or tail_likelihood is None:
@@ -740,6 +783,7 @@ def summarize_bin(
         t0_s=bin_.t0_s,
         t1_s=bin_.t1_s,
         bin_width_s=bin_width_s,
+        bin_duration_s=float(bin_.duration_s),
         n_frames=int(idx.size),
         n_trusted=int(trusted.sum()),
         path_length_px=path,
@@ -764,6 +808,7 @@ def feature_rows_for_video(
     fps: float,
     duration_s: float,
     bin_width_s: float,
+    min_bin_duration_s: float = DEFAULT_MIN_BIN_DURATION_S,
     nose_xy: np.ndarray | None = None,
     tail_xy: np.ndarray | None = None,
     nose_likelihood: np.ndarray | None = None,
@@ -789,7 +834,9 @@ def feature_rows_for_video(
     trace_smooth: bool = DEFAULT_TRACE_SMOOTH,
     trace_smooth_window: int = DEFAULT_TRACE_SMOOTH_WINDOW,
 ) -> list[BinFeatures]:
-    bins = equal_width_bins(duration_s, bin_width_s)
+    bins = equal_width_bins(
+        duration_s, bin_width_s, min_bin_duration_s=min_bin_duration_s
+    )
     # Prep once per video (full-session flanks); summarize_bin would redo per bin.
     xy_p, trusted_p, interp_p = prepare_of_track(
         xy,

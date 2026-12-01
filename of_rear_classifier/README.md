@@ -50,6 +50,24 @@ uv run python of_rear_classifier/scripts/smoke_h5.py `
   --max-frames 300
 ```
 
+## Pilot — kpMS bout × Sturman mean/range → HDBSCAN
+
+Alternative to the framewise MLP: summarize each kpMS syllable bout with Sturman
+S/A/Ar **mean** and **range**, then cluster.
+
+```powershell
+uv sync --extra kpms
+uv run python of_rear_classifier/scripts/cluster_kpms_bouts_sturman.py `
+  --kpms-root "D:/Open Field Frailty/Open Field - kpms_sa13_per_video" `
+  --h5-dir "D:/Open Field Frailty/Open Field - superanimal" `
+  --quad-csv "D:/DeepLabCut/of_frailty/floor_quads/floor_quads.csv" `
+  --video-ids "Test 103,Test 133,…" `
+  --scorer DOH `
+  --out-dir of_rear_classifier/runs/kpms_bout_sturman_hdbscan
+```
+
+Writes `bout_sturman_mean_range.csv`, `bout_clusters.csv`, `cluster_rear_enrichment.csv`.
+
 ## Goal A — Sturman LOOCV
 
 ```powershell
@@ -60,6 +78,13 @@ uv run --extra sleap python of_rear_classifier/scripts/run_sturman_loocv.py `
 
 Writes `fold_metrics.csv` + `summary.json` (20 videos × Jin/Furkan/Oliver).
 Needs torch (`--extra sleap` or lab). See INFO for numbers.
+
+## Rat maze / EHRAM / ELE pose (Sturman-faithful SA)
+
+8-node `combo_mazes_1` preds are not enough for Sturman features. Path:
+SuperAnimal TopViewMouse + **video adapt** on the GPU box (no new hand labels).
+Run card + YAML I/O: [`docs/RAT_SA_VIDEO_ADAPT.md`](docs/RAT_SA_VIDEO_ADAPT.md).
+Script (DeepLabCut env): `DeepLabCut/scratch/rat_sa_video_adapt_infer.py`.
 
 ## Status / goals
 

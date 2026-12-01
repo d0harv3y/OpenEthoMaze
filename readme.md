@@ -71,6 +71,27 @@ uv sync --extra dev
 
 Combine extras as needed, e.g. `uv sync --extra gui --extra sleap --extra kpms --extra dev`.
 
+### OpenCV / `cv2` (gui + kpms)
+
+Same OpenCV **version** in the lock (`4.11.x`), but two **packages** both unpack into `.venv/.../site-packages/cv2/`:
+
+| Source | Package | Role |
+|--------|---------|------|
+| Core (Windows / macOS) | `opencv-python` | Display-capable OpenCV (`pyproject` marker `sys_platform != 'linux'`) |
+| Core (Linux / WSL) | `opencv-python-headless` | Avoids libGL in headless environments |
+| `--extra kpms` → `vidio` | `opencv-python-headless` | Unconditional dep of `vidio` (keypoint-MoSeq stack) |
+
+On a Windows lab machine, **`uv sync --extra gui --extra kpms`** (or `--extra lab`) therefore installs **both** `opencv-python` and `opencv-python-headless`. Imports usually work while both stay installed; the landmine is **shrinking** the env (e.g. lab → `uv sync --extra gui` only): uv uninstalls headless, deletes the shared `cv2/` tree, and can leave `opencv-python`’s `.dist-info` behind — then `import cv2` fails with `ModuleNotFoundError` even though `uv pip show opencv-python` looks fine.
+
+**Prefer** one stable sync on workstations that need labeling + kpMS (`--extra lab` or the full gui/sleap/kpms set). After dropping kpms / a large uninstall pass, repair with:
+
+```bash
+uv sync --extra gui --reinstall-package opencv-python
+uv run python -c "import cv2; print(cv2.__version__)"
+```
+
+Do **not** `uv pip install --reinstall opencv-python` unconstrained — that can ignore the lock and pull OpenCV 5 / a different NumPy. Bare `uv sync` (no extras) also removes optional stacks such as PySide6; extras are not sticky across syncs.
+
 Per-machine data roots: copy `maze/pipeline/paths_local.example.py` to `maze/pipeline/paths_local.py` (gitignored) and edit paths.
 
 After editing `pyproject.toml` dependency groups, regenerate the lockfile locally:

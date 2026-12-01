@@ -8,6 +8,7 @@ requires-python = "==3.12.*"
 dependencies = [
     "numpy>=1.21.0",
     "h5py>=3.0.0",
+    "tables>=3.8.0",  # pandas.read_hdf / DLC SuperAnimal pose H5
     "pandas>=1.3.0",
     "scipy>=1.7.0",
     "matplotlib>=3.4.0",
@@ -54,6 +55,7 @@ dev = [
     "graphviz",
     "httpx",
     "rich",
+    "openpyxl",
 ]
 # jax<0.7: tensorflow_probability (via jax-moseq) still uses APIs removed in JAX 0.7
 # (see keypoint-moseq setup.cfg install_requires). Without these pins, uv can pull jax>=0.7.
@@ -115,6 +117,7 @@ maze-of-mask-video = "maze.cli.of_mask_video:main"
 maze-of-overlay-pose = "maze.cli.of_overlay_pose:main"
 maze-of-overlay-metrics = "maze.cli.of_overlay_metrics:main"
 maze-of-feature-table = "maze.cli.of_feature_table:main"
+maze-of-frailty-export = "maze.cli.of_frailty_export:main"
 maze-block-ethogram-exports = "maze.cli.block_ethogram_exports:main"
 maze-build-is-moving-anchor = "maze.cli.build_is_moving_anchor:main"
 maze-evaluate-behavior-producers = "maze.cli.evaluate_behavior_producers:main"

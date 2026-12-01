@@ -65,7 +65,9 @@ def train_mlp(
     device: str | None = None,
     none_ratio: float = 2.0,
     max_train: int | None = 80_000,
+    model: object | None = None,
 ) -> TrainResult:
+    """Train from scratch, or continue / fine-tune when ``model`` is provided."""
     import torch
     from torch import nn
     from torch.utils.data import DataLoader, TensorDataset
@@ -80,8 +82,11 @@ def train_mlp(
         device = "cuda" if torch.cuda.is_available() else "cpu"
     dev = torch.device(device)
 
-    spec = MlpSpec(n_in=x.shape[1], n_classes=len(CLASS_NAMES))
-    model = build_torch_mlp(spec).to(dev)
+    if model is None:
+        spec = MlpSpec(n_in=x.shape[1], n_classes=len(CLASS_NAMES))
+        model = build_torch_mlp(spec).to(dev)
+    else:
+        model = model.to(dev)
     opt = torch.optim.RMSprop(model.parameters(), lr=lr)
     loss_fn = nn.CrossEntropyLoss()
 

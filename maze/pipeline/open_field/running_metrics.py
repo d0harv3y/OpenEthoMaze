@@ -155,7 +155,18 @@ def compute_running_metrics(
             bout_len = 0.0
             bout_frames = 0
 
-        if trusted[i] and i > 0 and trusted[i - 1] and np.isfinite(step[i]) and step[i] > 0:
+        # Parks #5: same gate as meander_deg_per_px — trusted + moving both ends,
+        # step > 0; break heading chain across immobility / gaps.
+        meander_ok = (
+            i > 0
+            and trusted[i]
+            and trusted[i - 1]
+            and moving[i]
+            and moving[i - 1]
+            and np.isfinite(step[i])
+            and step[i] > 0
+        )
+        if meander_ok:
             delta = xy_p[i] - xy_p[i - 1]
             heading = float(np.degrees(np.arctan2(delta[1], delta[0])))
             meander_path += float(step[i])
@@ -167,9 +178,8 @@ def compute_running_metrics(
                     d += 360.0
                 turn_deg += abs(d)
             prev_heading = heading
-        elif not (trusted[i] and np.isfinite(step[i]) and step[i] > 0):
-            if not trusted[i]:
-                prev_heading = None
+        else:
+            prev_heading = None
 
         elapsed = (i + 1) / fps
         path_run[i] = cum_path

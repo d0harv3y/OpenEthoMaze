@@ -11,9 +11,11 @@ table and the **Model** chart in the same change as the code defaults in
 | **Grain** | Time bin inside one video session (`bin_width_s`, default 600 s) |
 | **Code** | `maze.pipeline.open_field.features` · `running_metrics` · CLI `maze-of-feature-table` · `maze-of-overlay-metrics` |
 | **Units** | px / px·s⁻¹ / deg·px⁻¹ until `px_per_cm` is joined |
+| **Arena (lab)** | Open field **40 × 40 cm** (square). Scale: `px_per_cm` ≈ floor-quad side length (px) / 40 once quads are trusted. Not the same as knob `thigmotaxis_band_px` (default 40 **px**). |
 | **Lit map** | [rodent_frailty_index_features.md](../research/rodent_frailty_index_features.md) ([Parks 2012](https://doi.org/10.1093/gerona/glr193); [Whitehead 2014](https://doi.org/10.1093/gerona/glt136)) |
+| **Code availability (later)** | [docs/code_availability.md](../code_availability.md) — Parks/rearing claim: code + label tables + regenerate |
 | **Rearing (next)** | [INFO_of_rear_classifier.md](INFO_of_rear_classifier.md) Goals A–D — A ✓; B Davis transfer next; MLP in [`of_rear_classifier/`](../../of_rear_classifier/) |
-| **Last dial-in note** | 2026-11-05 — rear gate: nose–center–tail_base angle ≥160° (replaced nose-speed); geometric proxy abandoned for FI — see rear-classifier INFO |
+| **Last dial-in note** | 2026-11-23 — Parks #5 meander gated to **moving** steps (same hysteresis as #1; no heading join across pauses); 2026-11-19 — Parks #1 `path_length_px` = **moving-only**; 2026-11-18 — move knobs locked vs AnyMaze (start20/stop10, min_bout35, gap60); path spike filter rejected; 2026-11-10 — arena 40×40 cm; rear proxy interim — see rear-classifier INFO |
 
 ---
 
@@ -45,7 +47,8 @@ flowchart TD
   MOV -->|no| IMM["immobility_frac<br/>extra"]
 
   TRUST --> P1["#1 path_length"]
-  TRUST --> P5["#5 meander"]
+  MOV -->|yes| P5["#5 meander"]
+  TRUST --> P5
   P1 --> P6["#6 mean_speed<br/>path / bin duration"]
 
   TRUST --> LEN["nose–tail_base length<br/>vs session median"]
@@ -79,12 +82,12 @@ flowchart TD
 
 | Parks # | Column | Definition (this code) | Notes |
 |--------:|--------|------------------------|-------|
-| 1 | `path_length_px` | Sum of adjacent **trusted** `mouse_center` steps in the bin | Gaps do not contribute |
+| 1 | `path_length_px` | Sum of inbound `mouse_center` steps on **moving** frames only | Immobile jitter excluded; gaps never contribute |
 | 2 | `max_move_bout_distance_px` | Longest path inside one contiguous **moving** bout | After hysteresis + bout filters |
 | 3 | `move_duration_s` | `#moving frames / fps` | |
 | 4 | `frac_moving` | `move_duration_s / bin wall-clock` | Bin duration, not trusted-only |
-| 5 | `meander_deg_per_px` | Σ\|Δheading\| (deg) / path length (px) | → deg/cm after scale |
-| 6 | `mean_speed_px_s` | `path_length_px / bin duration` | Trial-average velocity |
+| 5 | `meander_deg_per_px` | Σ\|Δheading\| (deg, each turn in [0°, 180°]) / **moving** path (px) | Steps: consecutive trusted+moving frames, step>0; heading chain breaks across immobility. → deg/cm after × `px_per_cm`. Same moving gate as #1. |
+| 6 | `mean_speed_px_s` | `path_length_px / bin duration` | Trial-average from moving-only path |
 | 7 | `rear_proxy_count` | Count of rear-proxy bouts | Not EthoVision BR |
 | (later) | `body_weight_g` | Scale weight | Metadata; Parks #8 |
 | extra | `mean_active_speed_px_s` | Mean center speed on moving frames | Convenience |
@@ -110,13 +113,13 @@ when dialing.
 | Prep | `trace_smooth` | true | same three | `--no-trace-smooth` flips **off** | OEM moving-average after fill |
 | Prep | `trace_smooth_window` | 3 | same three | `--trace-smooth-window` | Smooth window (frames; ≥ 3) |
 | Bin | `bin_width_s` | 600 | — | `--bin-width-s` | Feature-table grain (not overlay) |
-| Move | `move_start_speed_px_s` | 8 | `mouse_center` inbound step | `--move-start-speed-px-s` | Enter-moving (px/s) |
-| Move | `move_stop_speed_px_s` | 4 | `mouse_center` inbound step | `--move-stop-speed-px-s` | Exit-moving; start ≥ stop |
+| Move | `move_start_speed_px_s` | 20 | `mouse_center` inbound step | `--move-start-speed-px-s` | Enter-moving (px/s); AnyMaze dial-in |
+| Move | `move_stop_speed_px_s` | 10 | `mouse_center` inbound step | `--move-stop-speed-px-s` | Exit-moving; start ≥ stop |
 | Move | `move_entry_debounce_frames` | 3 | `mouse_center` | `--move-entry-debounce-frames` | Frames above start to enter |
 | Move | `move_exit_debounce_frames` | 3 | `mouse_center` | `--move-exit-debounce-frames` | Frames below stop to exit |
 | Move | `move_speed_median_window` | 3 | `mouse_center` step | `--move-speed-median-window` | Median filter before hysteresis |
-| Move | `min_bout_frames` | 4 | `mouse_center` bouts | `--min-bout-frames` | Drop shorter move bouts |
-| Move | `inter_bout_gap_frames` | 4 | `mouse_center` bouts | `--inter-bout-gap-frames` | Merge short gaps between bouts |
+| Move | `min_bout_frames` | 35 | `mouse_center` bouts | `--min-bout-frames` | Drop shorter move bouts (~1.2 s @ 30 fps) |
+| Move | `inter_bout_gap_frames` | 60 | `mouse_center` bouts | `--inter-bout-gap-frames` | Merge short gaps between bouts (~2 s @ 30 fps) |
 | Move | `immobile_speed_px_s` | — | `mouse_center` | `--immobile-speed-px-s` | Legacy stop; start=2×stop if start default |
 | Rear | `rear_length_frac` | 0.75 | `nose`–`tail_base` length | `--rear-length-frac` | ≤ frac × session median length |
 | Rear | `rear_max_speed_px_s` | 15 | `mouse_center` speed | `--rear-max-speed-px-s` | Max center speed while rear candidate |
@@ -175,7 +178,7 @@ MLP (Supported / Unsupported / Grooming / None) see
 
 | Item | Role |
 |------|------|
-| `px_per_cm` | Convert distance / speed / meander / bands to cm |
+| `px_per_cm` | Convert distance / speed / meander / bands to cm (arena = 40×40 cm → derive from floor-quad edge) |
 | `body_weight_g` (+ strain, age) | Parks #8 + reference strata |
 | Young-reference mean / SD | Deficit coding → 0–1 FI |
 | Locked thresholds | Especially move speeds after scale |
@@ -188,6 +191,7 @@ MLP (Supported / Unsupported / Grooming / None) see
 | Artifact | Producer |
 |----------|----------|
 | `*_features_*.csv` | `uv run maze-of-feature-table …` |
+| Dual PI export A/B | `uv run maze-of-frailty-export …` (`openpyxl` via `--extra dev`) |
 | `*_metrics*.mp4` | `uv run maze-of-overlay-metrics … --quad-csv …` |
 | Floor quads | `maze-of-floor-quad` / `floor_quads.csv` |
 | Pose H5 | SuperAnimal / DLC (`of_superanimal_infer`) |

@@ -46,16 +46,49 @@ def test_frame_speeds_skip_gaps_and_do_not_count_as_immobility() -> None:
 def test_meander_is_zero_on_a_straight_line() -> None:
     xy = np.column_stack([np.arange(10, dtype=np.float64), np.zeros(10)])
     trust = np.ones(10, dtype=bool)
+    moving = np.ones(10, dtype=bool)
     _, step = path_and_steps(xy, trust)
-    assert meander_deg_per_px(xy, trust, step) == 0.0
+    assert meander_deg_per_px(xy, trust, step, moving) == 0.0
 
 
 def test_meander_counts_a_right_angle() -> None:
     xy = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], dtype=np.float64)
     trust = np.ones(3, dtype=bool)
+    moving = np.ones(3, dtype=bool)
     path, step = path_and_steps(xy, trust)
     assert abs(path - 20.0) < 1e-9
-    assert abs(meander_deg_per_px(xy, trust, step) - (90.0 / 20.0)) < 1e-6
+    assert abs(meander_deg_per_px(xy, trust, step, moving) - (90.0 / 20.0)) < 1e-6
+
+
+def test_meander_ignores_immobile_jitter_turns() -> None:
+    """Immobile wiggle between moving legs must not add to Σ|Δheading|."""
+    # Move right 10, sit and spin in place, move up 10.
+    xy = np.array(
+        [
+            [0.0, 0.0],
+            [10.0, 0.0],
+            [10.0, 0.5],
+            [10.0, -0.5],
+            [10.0, 0.5],
+            [10.0, 0.0],
+            [10.0, 10.0],
+        ],
+        dtype=np.float64,
+    )
+    trust = np.ones(len(xy), dtype=bool)
+    moving = np.array([True, True, False, False, False, True, True], dtype=bool)
+    _, step = path_and_steps(xy, trust)
+    # Accepted moving steps at i=1 (right) and i=6 (up) are not adjacent → no
+    # join across the pause; immobile zigzags excluded → meander 0.
+    assert meander_deg_per_px(xy, trust, step, moving) == 0.0
+
+
+def test_meander_moving_gate_keeps_inbout_right_angle() -> None:
+    xy = np.array([[0.0, 0.0], [10.0, 0.0], [10.0, 10.0]], dtype=np.float64)
+    trust = np.ones(3, dtype=bool)
+    moving = np.array([True, True, True], dtype=bool)
+    _, step = path_and_steps(xy, trust)
+    assert abs(meander_deg_per_px(xy, trust, step, moving) - (90.0 / 20.0)) < 1e-6
 
 
 def test_max_move_bout_distance_takes_the_longest_run() -> None:
@@ -319,3 +352,41 @@ def test_short_gap_interp_reconnects_path() -> None:
     assert abs(rows[0].path_length_px - 20.0) < 1e-6
     assert rows[0].n_trusted == 3
     assert abs(rows[0].frac_interpolated - (1.0 / 3.0)) < 1e-9
+
+
+def test_path_length_excludes_immobile_jitter() -> None:
+    """Litmus: Parks #1 is moving-only — sub-threshold jitter must not inflate path."""
+    fps = 10.0
+    n = 40
+    xy = np.zeros((n, 2), dtype=np.float64)
+    # Frames 0–19: crawl at 2 px/frame → 20 px/s (above start=8 after debounce).
+    xy[:20, 0] = np.arange(20) * 2.0
+    # Frames 20–39: stay put with ±0.3 px jitter → 3 px/s ≪ stop=4 → not moving.
+    rng = np.random.default_rng(0)
+    xy[20:, 0] = xy[19, 0] + rng.uniform(-0.3, 0.3, size=n - 20)
+    lik = np.ones(n, dtype=np.float64)
+    rows = feature_rows_for_video(
+        video_id="jitter",
+        xy=xy,
+        likelihood=lik,
+        fps=fps,
+        duration_s=float(n / fps),
+        bin_width_s=float(n / fps),
+        floor_vertices_xy=None,
+        move_start_speed_px_s=8.0,
+        move_stop_speed_px_s=4.0,
+        move_entry_debounce_frames=2,
+        move_exit_debounce_frames=2,
+        move_speed_median_window=1,
+        min_bout_frames=4,
+        inter_bout_gap_frames=0,
+        interpolate_gaps=False,
+        trace_smooth=False,
+    )
+    assert len(rows) == 1
+    full_trusted, step = path_and_steps(xy, np.ones(n, dtype=bool))
+    assert full_trusted > rows[0].path_length_px + 1.0  # jitter adds >1 px to all-trusted sum
+    # Moving segment is ~19 steps × 2 px ≈ 38; allow debounce edge.
+    assert 30.0 <= rows[0].path_length_px <= 40.0
+    assert abs(rows[0].mean_speed_px_s - (rows[0].path_length_px / (n / fps))) < 1e-9
+    del step

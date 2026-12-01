@@ -16,6 +16,8 @@ From repo root. Do not `pip install` ad hoc — declare extras in `pyproject.tom
 
 After dependency changes: `uv lock` then `uv sync`.
 
+**OpenCV / `cv2` gotcha:** core Windows uses `opencv-python`; `--extra kpms` pulls `vidio` → `opencv-python-headless`. Both unpack into the same `cv2/` folder (same lock version). Coexistence under `--extra lab` is OK; shrinking the env (uninstalling headless) can delete `cv2/` while leaving `opencv-python` metadata → `ModuleNotFoundError: cv2`. Prefer a stable lab sync; repair with `uv sync --extra gui --reinstall-package opencv-python` (not unconstrained `uv pip install`). Details: [readme.md](readme.md) § OpenCV / `cv2`.
+
 ## Paths (portable defaults)
 
 - **Library defaults:** [maze/pipeline/paths.py](maze/pipeline/paths.py) — repo-relative; no lab drive letters in `maze/` code.
