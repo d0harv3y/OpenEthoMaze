@@ -171,7 +171,8 @@ _TRIAL_SUMMARY_IDENTITY_COLUMNS: tuple[tuple[str, str, str, str], ...] = (
         "condition",
         "text",
         "",
-        "Condition label (sleep-deprivation arm / assay arm) from animal manifest when present.",
+        "Condition / assay arm from animal attrs. Prefers ``condition``; falls back to legacy "
+        "``treatment`` or ``tx`` when the canonical attr is blank (VAST legacy DBs).",
     ),
     (
         "exit#",
@@ -232,6 +233,11 @@ _NODE_METRIC_HELP: dict[str, str] = {
     "min_distance_to_exit_cm": "Minimum distance to exit (cm).",
     "last_frame_distance_to_exit_cm": "Distance to exit at the last valid tracking frame in the band (cm).",
     "path_efficiency": "Path efficiency metric (straight-line vs traveled; unitless 0–1 scale).",
+    "meander_deg_per_cm": (
+        "Parks/Whitehead meander: sum of absolute heading changes (deg, wrapped 0–180) "
+        "per moving path length (cm). Computed at export from hybrid xy + is_moving; "
+        "not stored in the banded summary dataset. Intensive (not a share of whole-trial)."
+    ),
     "n_exit_zone_entries": "Number of exit-zone entries in the band.",
     "time_in_center_s": "Time in center zone in the band (seconds).",
     "time_in_center_fraction": "Fraction of band time in the center zone.",
@@ -388,6 +394,8 @@ def _metric_units(name: str) -> str:
         return "count"
     if name == "path_efficiency":
         return "unitless"
+    if name == "meander_deg_per_cm":
+        return "deg/cm"
     return ""
 
 
@@ -446,6 +454,18 @@ def _base_rows() -> list[dict[str, str]]:
                 "analysis_parameters_context": "",
             }
         )
+    rows.append(
+        {
+            "section": "long_metric",
+            "csv_column": "metric / value",
+            "metric_name": "meander_deg_per_cm",
+            "trial_state_scope": "wait and run (export-time from hybrid xy)",
+            "value_type": "number",
+            "units": _metric_units("meander_deg_per_cm"),
+            "description": _NODE_METRIC_HELP["meander_deg_per_cm"],
+            "analysis_parameters_context": "",
+        }
+    )
     for name in NODE_SUMMARY_DTYPE.names:
         if str(name) in TO_EXIT_SKIP_METRICS:
             continue

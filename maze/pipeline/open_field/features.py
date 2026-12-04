@@ -45,6 +45,7 @@ from maze.pipeline.defaults import (
     TRACE_MAX_GAP_FRAMES,
     TRACE_SMOOTHING_WINDOW,
 )
+from maze.pipeline.metrics.meander import meander_deg_per_px
 from maze.pipeline.open_field.time_bins import (
     DEFAULT_MIN_BIN_DURATION_S,
     TimeBin,
@@ -407,61 +408,6 @@ def max_move_bout_distance(step_px: np.ndarray, moving: np.ndarray, *, min_bout_
             best = max(best, float(np.sum(bout)) if bout.size else 0.0)
         i = j
     return best if found else 0.0
-
-
-def meander_deg_per_px(
-    xy: np.ndarray,
-    trusted: np.ndarray,
-    step_px: np.ndarray,
-    moving: np.ndarray,
-) -> float:
-    """Sum of absolute heading changes (deg) / moving path (px). Parks #5.
-
-    Each step is one inter-frame centroid displacement. A step contributes only when
-    both endpoints are trusted, ``step > 0``, and **both frames are moving** (same
-    hysteresis gate as Parks #1 path length), so immobility jitter does not inflate
-    tortuosity. Per-turn ``|Δheading|`` is wrapped into ``[0°, 180°]`` (Whitehead
-    “change in direction … from 0° to 180°”).
-    """
-    points = np.asarray(xy, dtype=np.float64)
-    trust = np.asarray(trusted, dtype=bool)
-    step = np.asarray(step_px, dtype=np.float64)
-    mov = np.asarray(moving, dtype=bool)
-    if len(points) != len(trust) or len(points) != len(step) or len(points) != len(mov):
-        raise ValueError("xy, trusted, step_px, and moving length mismatch")
-    path = 0.0
-    turn = 0.0
-    prev_heading: float | None = None
-    prev_i: int | None = None
-    for i in range(1, len(points)):
-        ok = (
-            trust[i]
-            and trust[i - 1]
-            and mov[i]
-            and mov[i - 1]
-            and np.isfinite(step[i])
-            and step[i] > 0
-        )
-        if not ok:
-            # Break heading chain across gaps / immobility (no phantom turns).
-            prev_heading = None
-            prev_i = None
-            continue
-        delta = points[i] - points[i - 1]
-        heading = float(np.degrees(np.arctan2(delta[1], delta[0])))
-        path += float(step[i])
-        if prev_heading is not None and prev_i is not None and i == prev_i + 1:
-            d = heading - prev_heading
-            while d > 180.0:
-                d -= 360.0
-            while d < -180.0:
-                d += 360.0
-            turn += abs(d)
-        prev_heading = heading
-        prev_i = i
-    if path <= 0:
-        return 0.0 if trust.any() else float("nan")
-    return float(turn / path)
 
 
 def nose_center_tail_angle_deg(

@@ -3,6 +3,7 @@
 ########################################
 
 # Test / run output directories (tests/ is tracked; see tests/conftest.py)
+data/
 outputs/
 inputmap/
 logs/

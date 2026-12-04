@@ -16,6 +16,7 @@ Usage:
   uv run maze-legacy-db run-inference --model PATH [--animal-id ID ...] [--session S01] [--trial T01]
   uv run maze-legacy-db run-pipeline [--animal-id ID ...] [--session S01] [--trial T01] [--no-qc]
   uv run maze-legacy-db run-exports [--animal-id ID ...] [--session S01] [--trial T01] [--include-mistrials]
+      → exports/trial_summary.csv, mistrial_summary.csv, trial_summary_halfbins.csv
   uv run maze-legacy-db build-kpms-h5 [--data-dir PATH] [--db-path PATH] [--profile PATH] [--animal-id ID ...]
   uv run maze-legacy-db materialize-blob --db-path PATH [--video-prefix-remap SOURCE TARGET ...]
 """
@@ -736,12 +737,17 @@ def cmd_run_exports(
         sys.exit(1)
 
     output_dir = LEGACY_DIR / "exports"
-    # export_all does not support per-trial filter; it exports all trials in DB.
-    # If user passed filters, we could in theory filter the DB read inside export_all,
-    # but the current export_all API does not support that. So we export all and note it.
-    if animal_ids or sessions or trials:
-        print("Note: run-exports currently exports all trials in the DB; id/session/trial filters are not applied to CSV export.")
-    exports = export_all(LEGACY_DB, output_dir, include_mistrials=include_mistrials)
+    animal_s = " ".join(animal_ids) if animal_ids else None
+    session_s = " ".join(sessions) if sessions else None
+    trial_s = " ".join(trials) if trials else None
+    exports = export_all(
+        LEGACY_DB,
+        output_dir,
+        include_mistrials=include_mistrials,
+        animal_ids=animal_s,
+        sessions=session_s,
+        trial_names=trial_s,
+    )
     print("Generated files:")
     for name, path in exports.items():
         print(f"  {name}: {path}")
@@ -1006,7 +1012,13 @@ def main() -> int:
     p_pl.add_argument("--workers", "-w", type=int, default=4)
 
     # run-exports
-    p_exp = sub.add_parser("run-exports", help="Export trial summary and mistrial CSVs to outputs/legacy/exports/")
+    p_exp = sub.add_parser(
+        "run-exports",
+        help=(
+            "Export trial_summary.csv, mistrial_summary.csv, and "
+            "trial_summary_halfbins.csv beside the DB"
+        ),
+    )
     p_exp.add_argument("--animal-id", type=str, nargs="*", default=None)
     p_exp.add_argument("--session", type=str, nargs="*", default=None)
     p_exp.add_argument("--trial", type=str, nargs="*", default=None)

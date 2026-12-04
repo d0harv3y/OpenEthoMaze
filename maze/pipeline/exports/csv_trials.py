@@ -27,6 +27,7 @@ from ..db import (
     read_animal_label,
     read_trial_settings,
 )
+from .halfbins import append_meander_metric_rows, export_trial_summary_halfbins
 
 
 def _optional_filter_set(raw: Optional[str]) -> Optional[Set[str]]:
@@ -416,6 +417,13 @@ def export_trial_summary(
             g_trial = h5[key.path()]
             _append_hybrid_summary_metric_rows(rows, base_row, g_trial)
             _append_hybrid_to_exit_metric_rows(rows, base_row, db_path, key, g_trial)
+            try:
+                settings, _fps, _timing = read_trial_settings(db_path, key)
+                px_per_cm = float(settings.px_per_cm)
+            except Exception:
+                px_per_cm = 0.0
+            if px_per_cm > 0:
+                append_meander_metric_rows(rows, base_row, g_trial, px_per_cm=px_per_cm)
 
         # Trial-level metrics (analysis window / feedback); attribute to run band
         for output_metric, db_field in METRIC_MAPPING.items():
@@ -580,6 +588,15 @@ def export_all(
         trial_names=trial_names,
     )
 
+    exports["trial_summary_halfbins"] = export_trial_summary_halfbins(
+        db_path,
+        output_dir / "trial_summary_halfbins.csv",
+        include_mistrials=include_mistrials,
+        animal_ids=animal_ids,
+        sessions=sessions,
+        trial_names=trial_names,
+    )
+
     print(f"\nExported {len(exports)} CSV file(s) to {output_dir}")
     return exports
 
@@ -671,6 +688,15 @@ def export_all_for_dbs(
                 g_trial = h5[key.path()]
                 _append_hybrid_summary_metric_rows(task_rows, base_row, g_trial)
                 _append_hybrid_to_exit_metric_rows(task_rows, base_row, db_path, key, g_trial)
+                try:
+                    settings, _fps, _timing = read_trial_settings(db_path, key)
+                    px_per_cm = float(settings.px_per_cm)
+                except Exception:
+                    px_per_cm = 0.0
+                if px_per_cm > 0:
+                    append_meander_metric_rows(
+                        task_rows, base_row, g_trial, px_per_cm=px_per_cm
+                    )
                 for output_metric, db_field in METRIC_MAPPING.items():
                     value = metrics.get(db_field)
                     if not _is_valid_value(value):

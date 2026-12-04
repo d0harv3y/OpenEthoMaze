@@ -2,7 +2,7 @@
 
 ## Contexts
 
-- [Dwell averaging](./CONTEXT.md) — pooling RUN-phase dwell heatmaps across animals and trial blocks in the legacy VAST database.
+- [Dwell averaging](./GLOSSARY.md) — pooling RUN-phase dwell heatmaps across animals and trial blocks in the legacy VAST database.
 - [Behavior ethogram](./maze/kpms/behavior_ethogram/CONTEXT.md) — turning kpMS pose syllables into an interpretable, task-portable behavior sequence (the ethogram).
 
 ## Relationships

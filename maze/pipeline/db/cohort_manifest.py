@@ -108,11 +108,27 @@ def write_animal_label(
         )
 
 
+def _resolve_condition_attr(g_animal: Any) -> str:
+    """Prefer ``condition``; fall back to legacy ``treatment`` / ``tx`` when blank."""
+    for key in ("condition", "treatment", "tx"):
+        if key not in g_animal.attrs:
+            continue
+        value = safe_str(g_animal.attrs.get(key, "")).strip()
+        if value:
+            return value
+    return ""
+
+
 def read_animal_label(
     db_path: Optional[Path],
     animal_id: str,
 ) -> dict[str, str]:
-    """Read condition labels for an animal."""
+    """Read condition labels for an animal.
+
+    CSV / analysis wire name is ``condition``. Legacy VAST animal groups often
+    store the arm only as ``tx`` (sometimes ``treatment``); those are mapped
+    into ``condition`` when the canonical attr is missing or empty.
+    """
     try:
         with open_db(db_path, "r") as h5:
             if animal_id not in h5:
@@ -120,7 +136,7 @@ def read_animal_label(
             g_animal = h5[animal_id]
             return {
                 "sex": safe_str(g_animal.attrs.get("sex", "")),
-                "condition": safe_str(g_animal.attrs.get("condition", "")),
+                "condition": _resolve_condition_attr(g_animal),
                 "notes": safe_str(g_animal.attrs.get("notes", "")),
                 "strain": safe_str(g_animal.attrs.get("strain", "")),
                 "experiment": safe_str(g_animal.attrs.get("experiment", "")),

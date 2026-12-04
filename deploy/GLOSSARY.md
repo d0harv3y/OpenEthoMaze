@@ -1,7 +1,7 @@
 # Bhvr fleet (kiosk / NVR / cams)
 
 Operating language for the cage-camera fleet, NVR host, and session kiosk.
-Analysis/stats terms live under `docs/vocab/` — see root `GLOSSARY-MAP.md`.
+Analysis/stats terms live under `docs/vocab/`. Shared agent glossary: root `GLOSSARY.md`.
 
 ## Language
 

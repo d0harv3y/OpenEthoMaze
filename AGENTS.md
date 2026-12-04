@@ -107,3 +107,17 @@ Run `uv run pytest tests/ -q` **before and after** each Phase D4 `main_window` e
 - **E:** Ethogram materialize/fit — library path can start without GUI.
 
 Commit only when the user asks.
+
+## Agent skills
+
+### Issue tracker
+
+Local markdown under `.scratch/<feature>/` (maps, specs, tickets). See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Default five-role vocabulary (`needs-triage` … `wontfix`). See `docs/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
