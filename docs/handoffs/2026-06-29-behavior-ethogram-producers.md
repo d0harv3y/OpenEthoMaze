@@ -10,7 +10,7 @@ A generalizable, task-portable **ethogram**: produce interpretable **Behavior** 
 
 ## Canonical context (read first)
 
-- Glossary: [`maze/kpms/behavior_ethogram/CONTEXT.md`](../../maze/kpms/behavior_ethogram/CONTEXT.md); map: [`CONTEXT-MAP.md`](../../CONTEXT-MAP.md)
+- Glossary: [`maze/kpms/behavior_ethogram/CONTEXT.md`](../../maze/kpms/behavior_ethogram/CONTEXT.md); map: [`GLOSSARY-MAP.md`](../../GLOSSARY-MAP.md)
 - ADRs: [`docs/adr/0001`](../adr/0001-behavior-producer-agnostic-target.md) (producer-agnostic Behavior), [`0002`](../adr/0002-is-moving-anchor-independent-speed.md) (independent-speed anchor), [`0003`](../adr/0003-bsoid-resolver-gate-and-boundary.md) (B-SOiD env gate), [`0004`](../adr/0004-producer-seam-is-file-artifact.md) (producer seam = file artifact)
 - Artifact schema: [`docs/behavior_labeling_contract.md`](../behavior_labeling_contract.md), [`docs/bout_feature_contract.md`](../bout_feature_contract.md), [`docs/grammar_rule_contract.md`](../grammar_rule_contract.md)
 - Superseded pre-grill plan (do not cite): `moseq-mountain/archive/behavior_ethogram_2026-06-24_pre-grill/` (+ its `SUPERSEDED.md`)

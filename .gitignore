@@ -10,6 +10,7 @@ logs/
 #scratch/
 my_todo*.txt
 teach/
+docs/deliverables/
 
 # Package-local analysis / model run artifacts (preds, metrics, ethograms).
 # Do not ignore docs/vaults/**/runs/ — those are Obsidian Run notes.

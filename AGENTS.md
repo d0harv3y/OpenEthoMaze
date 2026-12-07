@@ -120,4 +120,4 @@ Default five-role vocabulary (`needs-triage` … `wontfix`). See `docs/agents/tr
 
 ### Domain docs
 
-Single-context: root `GLOSSARY.md` + `docs/adr/`. See `docs/agents/domain.md`.
+Multi-context: root `GLOSSARY-MAP.md` → per-context glossaries/`CONTEXT.md` + `docs/adr/`. See `docs/agents/domain.md`.
