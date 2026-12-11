@@ -4,52 +4,48 @@ from __future__ import annotations
 
 from typing import Literal
 
-from maze.core.anatomy import BLOB_NODE_NAMES, STANDARD_NODE_NAMES
-from maze.pipeline.blob_orient import blob_anterior_posterior_idxs
+PoseStream = Literal["pose", "anatomical"]
 
-PoseStream = Literal["anatomical", "blob", "fused"]
+# Public product is pose-only; ``anatomical`` is a one-release compat alias for ``pose``.
+POSE_STREAM_CHOICES: tuple[PoseStream, ...] = ("pose", "anatomical")
+
+
+def normalize_pose_stream(pose_stream: str) -> Literal["pose"]:
+    """Map legacy stream names onto the single ``pose`` product."""
+    key = str(pose_stream).strip().lower()
+    if key in ("", "pose", "anatomical"):
+        return "pose"
+    if key in ("blob", "fused"):
+        raise ValueError(
+            f"pose_stream={pose_stream!r} is removed; kpMS is pose-only "
+            "(use tracking/pose; blob remains H5 fallback storage only)"
+        )
+    raise ValueError(f"unknown pose_stream={pose_stream!r}; expected 'pose' (or legacy 'anatomical')")
 
 
 def anterior_posterior_idxs(
     bodyparts: list[str] | tuple[str, ...],
-    pose_stream: PoseStream = "anatomical",
+    pose_stream: PoseStream | str = "pose",
 ) -> tuple[list[int], list[int]]:
     """
     Return ``(anterior_idxs, posterior_idxs)`` for keypoint-MoSeq heading alignment.
 
-    Stream A uses anatomical ``nose`` / ``tail``. Stream B uses motion-oriented
-    ``blob_p0`` / opposite vertex (see :func:`blob_anterior_posterior_idxs`).
+    SA-TVM / pose: ``nose`` → ``tail_base`` (fallback ``tail``).
     """
-    if pose_stream == "blob":
-        return blob_anterior_posterior_idxs(len(bodyparts))
-
+    _ = normalize_pose_stream(pose_stream)
     bp = list(bodyparts)
-    if pose_stream == "fused":
-        blob_ant, blob_post = blob_anterior_posterior_idxs(len(BLOB_NODE_NAMES))
-        offset = len(STANDARD_NODE_NAMES)
 
-        def _idx(name: str, fallback: int) -> int:
-            try:
-                return bp.index(name)
-            except ValueError:
-                return fallback
+    def _idx(name: str, fallback: int) -> int:
+        try:
+            return bp.index(name)
+        except ValueError:
+            return fallback
 
-        anterior = [
-            _idx("nose", 0),
-            _idx(BLOB_NODE_NAMES[blob_ant[0]], offset + blob_ant[0]),
-        ]
-        posterior = [
-            _idx("tail", 1 if len(bp) > 1 else 0),
-            _idx(BLOB_NODE_NAMES[blob_post[0]], offset + blob_post[0]),
-        ]
-        return anterior, posterior
-
-    try:
-        anterior = [bp.index("nose")]
-    except ValueError:
-        anterior = [0]
-    try:
+    anterior = [_idx("nose", 0)]
+    if "tail_base" in bp:
+        posterior = [bp.index("tail_base")]
+    elif "tail" in bp:
         posterior = [bp.index("tail")]
-    except ValueError:
-        posterior = [1] if len(bp) > 1 else [0]
+    else:
+        posterior = [1 if len(bp) > 1 else 0]
     return anterior, posterior

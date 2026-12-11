@@ -16,8 +16,9 @@ class FitConfig:
     seed: int = 42
     pca_num_frames: int = 1_000_000
     num_states: int = 100
-    latent_dim: int = 5
-    nlags: int = 5
+    #: Upstream-ish default; prefer PCA curve at fit time when available.
+    latent_dim: int = 10
+    nlags: int = 3
     stage1_kappa: float = 1e7
     stage2_kappa: float = 1e4
     stage1_ar_only_iters: int = 50
@@ -27,7 +28,7 @@ class FitConfig:
     s0_scale: float = 0.01
     k0_scale: float = 10.0
     save_every: int = 50
-    conf_threshold: float = 0.2
+    conf_threshold: float = 0.5
     reindex_syllables: bool = True
 
 
@@ -37,7 +38,7 @@ class KpmsFitRunConfig:
 
     project_dir: Path
     model_name: str = "orm_kpms_fit"
-    pose_stream: PoseStream = "anatomical"
+    pose_stream: PoseStream = "pose"
     manifest_csv: Path | None = None
     max_trials: int = 300
     random_seed: int = 42

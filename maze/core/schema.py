@@ -94,6 +94,9 @@ TASK_DATA_GROUP = "task_data"
 # ---------------------------------------------------------------------------
 
 TRACKING_GROUP = "tracking"
+#: Primary dense skeleton group (new writes). Legacy readers also accept ``anatomical``.
+TRACKING_POSE_GROUP = "pose"
+#: Legacy name for ``TRACKING_POSE_GROUP`` (v2 early writes / archival H5s).
 TRACKING_ANATOMICAL_GROUP = "anatomical"
 TRACKING_BLOB_GROUP = "blob"
 
@@ -101,8 +104,9 @@ TRACKING_FRAME_INDEX_DATASET = "frame_index"
 TRACKING_SCORE_DATASET = "score"
 TRACKING_VALID_DATASET = "valid"
 
-# Anatomical + blob vertex coordinates: ``(T, K, 2)`` and ``(T, N, 2)`` respectively.
-TRACKING_ANATOMICAL_XY_DATASET = "xy"
+# Pose + blob vertex coordinates: ``(T, K, 2)`` and ``(T, N, 2)`` respectively.
+TRACKING_POSE_XY_DATASET = "xy"
+TRACKING_ANATOMICAL_XY_DATASET = TRACKING_POSE_XY_DATASET  # alias
 TRACKING_BLOB_XY_DATASET = "xy"
 
 # Legacy anatomical layout (v2 early writes); readers accept ``x`` + ``y`` when ``xy`` absent.

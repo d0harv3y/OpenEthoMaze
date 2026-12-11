@@ -70,11 +70,10 @@ def parse_args() -> argparse.Namespace:
         "--pose-stream",
         type=str,
         choices=POSE_STREAM_CHOICES,
-        default="anatomical",
+        default="pose",
         help=(
-            "Pose stream for fit/apply preprocessing: anatomical (SLEAP/H5), "
-            "blob (backup tracker polygon), or fused (concatenated A+B). "
-            "Project outputs default to <project-dir>/<stream>/<model-name>/."
+            "Pose product only (default: pose). Legacy 'anatomical' is accepted as an "
+            "alias. Project outputs: <project-dir>/pose/<model-name>/."
         ),
     )
     parser.add_argument(
@@ -107,7 +106,7 @@ def parse_args() -> argparse.Namespace:
         "--conf-threshold",
         type=float,
         default=None,
-        help="Keypoint confidence threshold for masking (default: 0.2).",
+        help="Keypoint confidence threshold for masking (default: FitConfig 0.5).",
     )
     return parser.parse_args()
 

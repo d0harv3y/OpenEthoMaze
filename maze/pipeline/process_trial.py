@@ -49,9 +49,13 @@ from .tracking.trace_processing import (
     filter_frames_no_animal,
     TraceProcessingParams,
 )
-from .metrics.ambulation import calculate_ambulation_metrics
+from .metrics.ambulation import AmbulationMetrics, calculate_ambulation_metrics
 from .metrics.exit_metrics import (
     build_xy_table_with_exit,
+)
+from .metrics.frame_timing import (
+    collapse_duplicate_xy,
+    remap_bout_frames_to_source,
 )
 from .metrics.task_metrics import calculate_task_metrics, summary_fields_for_task
 from .trial_quality import (
@@ -92,6 +96,7 @@ from .pose_status import (
     status_for_persist_result,
     write_pose_status_attrs,
 )
+from .tracking_io import pose_tracking_to_trace_data
 
 if TYPE_CHECKING:
     from maze.controller.acquisition.shared_config import (
@@ -135,6 +140,45 @@ def _ram_exit_arm_index_for_pipeline(
         except (TypeError, ValueError):
             pass
     return 0
+
+
+def _ambulation_metrics_for_band(
+    *,
+    xy: np.ndarray,
+    valid: np.ndarray,
+    px_per_cm: float,
+    fps: float,
+    settings: TrialSettings,
+    collapse_duplicate_frames: bool,
+) -> AmbulationMetrics:
+    """Ambulation for one seek/run band; optional EHRAM duplicate-frame Δt."""
+    kwargs = dict(
+        px_per_cm=px_per_cm,
+        fps=fps,
+        start_threshold_m=settings.movement_start_threshold_m_per_frame,
+        stop_threshold_m=settings.movement_stop_threshold_m_per_frame,
+        speed_median_window_frames=settings.movement_speed_median_window_frames,
+        entry_debounce_frames=settings.movement_entry_debounce_frames,
+        exit_debounce_frames=settings.movement_exit_debounce_frames,
+        min_bout_duration_frames=settings.min_movement_bout_duration_frames,
+        inter_bout_interval_frames=settings.movement_inter_bout_interval_frames,
+    )
+    if not collapse_duplicate_frames:
+        return calculate_ambulation_metrics(xy=xy, valid=valid, **kwargs)
+
+    collapsed = collapse_duplicate_xy(xy, valid, fps=fps)
+    amb = calculate_ambulation_metrics(
+        xy=collapsed.xy,
+        valid=collapsed.valid,
+        dt_s=collapsed.dt_s,
+        **kwargs,
+    )
+    amb.movement_bouts = remap_bout_frames_to_source(
+        amb.movement_bouts,
+        collapsed.orig_index,
+        n_source_frames=collapsed.n_source_frames,
+    )
+    return amb
 
 
 def _animal_notes_from_treatment_csv(manifest: TrialManifest) -> str:
@@ -277,9 +321,22 @@ def process_trial(
             )
             log(f"{key.path()} — {pose_status}")
 
-        # Step 2: Load tracking data (SLEAP + in-range when available; merge into one TraceData)
+        # Step 2: Load tracking — H5 tracking/pose first, then SLEAP sidecar, then controller XY
         trace_data_sleap = None
-        if manifest.sleap_path and manifest.sleap_path.exists():
+        h5_pose = read_anatomical_for_trial(db_path, key)
+        if h5_pose is not None:
+            trace_data_sleap = pose_tracking_to_trace_data(
+                h5_pose,
+                source_path=str(db_path),
+            )
+            trace_data_sleap = apply_jump_filter(
+                trace_data_sleap,
+                px_per_cm=settings.px_per_cm,
+                max_jump_cm=settings.max_movement_per_frame_cm,
+                lookahead_frames=settings.jump_filter_lookahead_frames,
+            )
+            log(f"{key.path()} — TraceData from tracking/pose ({h5_pose.pose_source})")
+        elif manifest.sleap_path and manifest.sleap_path.exists():
             trace_data_sleap = load_sleap_file(manifest.sleap_path)
             if trace_data_sleap is not None:
                 trace_data_sleap = apply_jump_filter(
@@ -557,35 +614,28 @@ def _process_with_sleap(
         valid_iti = valid_full[seek_row:run_row]
         valid_run = valid_full[start_frame:]
 
+        # EHRAM / radial-arm: collapse bit-identical poses and use accumulated Δt
+        # for speed (held duplicate frames). Circular/VAST keep uniform 1/fps.
+        collapse_dup_dt = arena_type == ARENA_TYPE_RADIAL_ARM
         amb_iti = None
         if run_row > seek_row and xy_iti.shape[0] > 0:
-            amb_iti = calculate_ambulation_metrics(
+            amb_iti = _ambulation_metrics_for_band(
                 xy=xy_iti,
                 valid=valid_iti,
                 px_per_cm=settings.px_per_cm,
                 fps=fps,
-                start_threshold_m=settings.movement_start_threshold_m_per_frame,
-                stop_threshold_m=settings.movement_stop_threshold_m_per_frame,
-                speed_median_window_frames=settings.movement_speed_median_window_frames,
-                entry_debounce_frames=settings.movement_entry_debounce_frames,
-                exit_debounce_frames=settings.movement_exit_debounce_frames,
-                min_bout_duration_frames=settings.min_movement_bout_duration_frames,
-                inter_bout_interval_frames=settings.movement_inter_bout_interval_frames,
+                settings=settings,
+                collapse_duplicate_frames=collapse_dup_dt,
             )
 
         # Run-band metrics (matches existing analysis semantics).
-        amb_run = calculate_ambulation_metrics(
+        amb_run = _ambulation_metrics_for_band(
             xy=xy_run,
             valid=valid_run,
             px_per_cm=settings.px_per_cm,
             fps=fps,
-            start_threshold_m=settings.movement_start_threshold_m_per_frame,
-            stop_threshold_m=settings.movement_stop_threshold_m_per_frame,
-            speed_median_window_frames=settings.movement_speed_median_window_frames,
-            entry_debounce_frames=settings.movement_entry_debounce_frames,
-            exit_debounce_frames=settings.movement_exit_debounce_frames,
-            min_bout_duration_frames=settings.min_movement_bout_duration_frames,
-            inter_bout_interval_frames=settings.movement_inter_bout_interval_frames,
+            settings=settings,
+            collapse_duplicate_frames=collapse_dup_dt,
         )
         arena_center = (settings.arena_center_x_px, settings.arena_center_y_px)
         task_xy_run = hybrid_xy_run if arena_type == ARENA_TYPE_RADIAL_ARM else xy_run
@@ -716,6 +766,16 @@ def _process_with_sleap(
         write_node_summary_by_state(db_path, key, point_name, band_summaries)
         write_trial_attrs(db_path, key, task_run.extra_trial_attrs)
 
+    write_trial_attrs(
+        db_path,
+        key,
+        {
+            "speed_dt_mode": (
+                "duplicate_collapse" if arena_type == ARENA_TYPE_RADIAL_ARM else "uniform_fps"
+            ),
+        },
+    )
+
     # Primary trajectory for export: prefer hybrid; record when in-range contributed.
     spot_valid = ~np.any(np.isnan(spot_xy), axis=1)
     if settings.filter_frames_no_animal:
@@ -724,7 +784,8 @@ def _process_with_sleap(
     if settings.filter_frames_no_animal:
         inrange_valid = inrange_valid & valid_frames_analysis
     use_inrange_primary = max_gap_spot > settings.trace_max_gap_frames and np.any(inrange_valid)
-    primary_trajectory = HYBRID_POINT_NAME
+    # Pose-derived spot is primary (contract 05); still write spot_hybrid for legacy readers.
+    primary_trajectory = "spot"
     write_primary_trajectory(db_path, key, primary_trajectory)
 
     align_feedback_for_trial(db_path, key)
@@ -873,16 +934,23 @@ def _calculate_spot_xy(
     Returns:
         Array of shape (n_frames, 2) with spot XY positions
     """
-    x_arrays = []
-    y_arrays = []
+    x_arrays: list[np.ndarray] = []
+    y_arrays: list[np.ndarray] = []
 
-    for node_name in SPOT_NODE_NAMES:
+    # SA-TVM contract: exclusive priority chain, then legacy multi-node spot average.
+    for node_name in ("head_midpoint", "nose", "neck", "mouse_center"):
         if node_name in traces:
-            x_arrays.append(traces[node_name]["x"])
-            y_arrays.append(traces[node_name]["y"])
+            x_arrays = [traces[node_name]["x"]]
+            y_arrays = [traces[node_name]["y"]]
+            break
 
     if not x_arrays:
-        # Fall back to any available SLEAP nodes first.
+        for node_name in SPOT_NODE_NAMES:
+            if node_name in traces:
+                x_arrays.append(traces[node_name]["x"])
+                y_arrays.append(traces[node_name]["y"])
+
+    if not x_arrays:
         for node_name in traces:
             if node_name == IN_RANGE_POINT_NAME:
                 continue

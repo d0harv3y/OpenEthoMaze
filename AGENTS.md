@@ -86,6 +86,7 @@ Run `uv run pytest tests/ -q` **before and after** each Phase D4 `main_window` e
 | Path | Role |
 |------|------|
 | [`of_rear_classifier/`](of_rear_classifier/) | OF rearing MLP pilot (Sturman/SA); thin imports of `maze.pipeline.open_field.dlc_h5` / floor-quad only. Seed for future extractable OF frailty — do **not** put rearing MLP into `maze/`. Dict: [INFO_of_rear_classifier.md](docs/data_dictionaries/INFO_of_rear_classifier.md). |
+| [`ehram_sa_tvm_repose/`](ehram_sa_tvm_repose/) | EHRAM SA-TVM re-pose pilot (runbook + smoke scripts); DLC-from-source pose factory like OF frailty. Do **not** put manuscript notes here that belong in untracked `docs/deliverables/`. Wayfinder: `.scratch/ehram-sa-tvm-repose/`. |
 | [`moseq-mountain/`](moseq-mountain/) | Former `scratch/` — archival MoSeq/NOR/kpMS pilots; mine later, do not grow silent campaigns. |
 
 ## What not to edit

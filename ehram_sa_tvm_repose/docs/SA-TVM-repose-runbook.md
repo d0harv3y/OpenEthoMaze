@@ -1,0 +1,101 @@
+# EHRAM SA-TVM re-pose runbook
+
+Status: **handoff-ready** for pose-only ladder D on the other machine (boxes via
+SLEAP-130 until detector spike ships). H5 land / Analyze / kpMS = OEM tickets 08–09.
+
+Acronyms: **EHRAM** = escape-hole radial-arm maze; **SA-TVM** =
+SuperAnimal–TopViewMouse (27-node); **OEM** = OpenEthoMaze; **DLC** = DeepLabCut;
+**SLEAP** = Social LEAP Estimates Animal Poses; **QC** = quality control;
+**kpMS** = keypoint-MoSeq; **FRCNN** = Faster R-CNN; **YOLO** = You Only Look Once.
+
+Maps: pose smoke [`.scratch/ehram-sa-tvm-repose/map.md`](../../.scratch/ehram-sa-tvm-repose/map.md);
+batch pipe [`.scratch/ehram-sa-batch-pipe/map.md`](../../.scratch/ehram-sa-batch-pipe/map.md).
+
+## 1. Destination
+
+**Other machine:** whole stack on **Windows** — detect/box → fixed n×n → ladder-D
+SA-TVM pose → land `tracking/pose` in dated `ehram_results_sa_tvm_<YYYYMMDD>.h5`
+→ Analyze → kpMS pose-only (**CPU**, parallel). Never overwrite archival
+`ehram_results.h5`.
+
+**This laptop:** ladder D proven; `out/` is ephemeral/gitignored.
+
+## 2. Locked contracts
+
+| Topic | Lock |
+|-------|------|
+| Live skeleton | Native SA-TVM **27** |
+| Spot | `head_midpoint`; fallback `nose` → `neck` → `mouse_center` → invalidate |
+| Crop | Profile **fixed n×n** on box center: rat **130**; mouse **N** (spike; prior ~290 @ 1440×1080) |
+| Boxes | Spike winner (FRCNN/YOLO); **SLEAP-130** optional rat fallback when `.slp` / detector weak |
+| H5 | Primary `tracking/pose`, `pose_source=superanimal_topviewmouse`; blob storage only; ambulation primary = pose-derived `spot` |
+| Weights | Folder `inputs/models/sa_tvm_ladder_d/` (yaml/README in git; **`.pt` from lab network share** — not git; HF optional later). Not `ehram_sa_tvm_repose/out/` |
+| Mask | Optional after detector QC |
+
+## 3. Other machine — install
+
+1. `git pull` OEM → `uv sync --extra lab`.
+2. Sister folder: **stock** DeepLabCut from upstream remote; create/use its `.venv` (Torch GPU).
+3. Copy `maze/pipeline/paths_local.example.py` → `paths_local.py`; set **this machine’s** `DATA_DIR` / output H5 name.
+4. Confirm weights: copy `snapshot-best-050.pt` from the lab/school `inputs/models/` share into `inputs/models/sa_tvm_ladder_d/` (see `inputs/models/README.md`).
+5. Hardware note: ~128 GB RAM, 24 GB VRAM, ≤32 workers — GPU for Torch; **CPU kpMS** with high parallelism. WSL GPU kpMS is out of scope.
+
+Script index: [`scripts/README.md`](../scripts/README.md). Ladder D train lore: [`LADDER_D.md`](LADDER_D.md).
+
+## 4. Other machine — ordered pipeline
+
+1. Stage raw videos under the local data root.
+2. **Boxes:** SLEAP → `export_sleap_bboxes.py --mode fixed --fixed-side 130` (rats with `.slp`). Later: detector → same `bboxes.npz` (`xywh` + `valid`).
+3. Optional: `mask_ehram_video.py` if still useful for QC.
+4. **Pose (GPU):** `smoke_sleap_bbox_pose.py --mode finetune` with default ladder-D checkpoint.
+5. Land predictions into OEM **`tracking/pose`** (ticket 08 / persist helpers) → new dated H5.
+6. OEM **Analyze** (pose-primary).
+7. **kpMS pose-only** on that H5 (CPU).
+
+## 5. Smoke command sequence (PowerShell)
+
+From OEM repo root. Replace video/SLP paths with local data (do not hardcode lab drives into `maze/`).
+
+```powershell
+# --- OEM env: fixed-130 boxes from SLEAP ---
+uv run python ehram_sa_tvm_repose/scripts/export_sleap_bboxes.py `
+  --mode fixed --fixed-side 130 `
+  --video <DATA>\Test1.mp4 `
+  --slp <DATA>\Test1.h5.slp `
+  --out ehram_sa_tvm_repose/out/sleap_bbox/bboxes.npz
+
+# --- DLC sister env: ladder-D pose-only ---
+cd ..\DeepLabCut
+.\.venv\Scripts\python.exe `
+  ..\OpenEthoMaze\ehram_sa_tvm_repose\scripts\smoke_sleap_bbox_pose.py `
+  --mode finetune `
+  --dotsize 2 `
+  --video <DATA>\Test1.mp4 `
+  --bboxes ..\OpenEthoMaze\ehram_sa_tvm_repose\out\sleap_bbox\bboxes.npz `
+  --dest ..\OpenEthoMaze\ehram_sa_tvm_repose\out\sleap_bbox\smoke_test1 `
+  --fine-tune-pose ..\OpenEthoMaze\inputs\models\sa_tvm_ladder_d\snapshot-best-050.pt
+```
+
+Default `--fine-tune-pose` already points at `inputs/models/sa_tvm_ladder_d/` when the script lives in this repo.
+
+**Pass bar (rats):** spot-chain @0.5 roughly matching ladder D (~≥0.95 on known Test1-class clips). Overlays under `--dest`.
+
+## 6. This machine — evidence (historical)
+
+| Stage | Result |
+|-------|--------|
+| Zero-shot / fine-tune C | **FAIL** spot |
+| **Ladder D** (MR + fixed 130) | **PASS** — Test1 ~99.9%, Test184 ~99.1% |
+
+Train artifacts remain under gitignored `out/ladder_d/`; handoff weight is the copy in `inputs/models/`.
+
+## 7. Mouse plug-in
+
+Same factory + spot contract. Boxes: detector (preferred) or interim method. Crop side = mouse profile **N**, not 130. Expect pose FT / labels per spike 04 — do not assume rat ladder-D alone is enough.
+
+## 8. Out of scope
+
+- Retrain ladder D on the other machine (unless weights missing).
+- WSL GPU kpMS race.
+- SA-Quadruped; manuscript deliverables tree.
+- Detector winner packaging → add `inputs/models/detector_<winner>/` after spike 04.

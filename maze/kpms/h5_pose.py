@@ -24,8 +24,8 @@ from maze.pipeline.io.file_discovery import TrialManifest
 from maze.pipeline.tracking_io import (
     AnatomicalTrackingData,
     BlobTrackingData,
-    has_anatomical_tracking,
     has_blob_tracking,
+    has_pose_tracking,
     read_anatomical_tracking,
     read_blob_tracking,
 )
@@ -107,11 +107,14 @@ def _h5_has_pose_stream(
             if group_path not in h5:
                 return False
             g_trial = h5[group_path]
-            if pose_stream == "anatomical":
-                return has_anatomical_tracking(g_trial)
+            if pose_stream in ("pose", "anatomical"):
+                return has_pose_tracking(g_trial)
             if pose_stream == "blob":
                 return has_blob_tracking(g_trial)
-            raise NotImplementedError(f"pose_stream={pose_stream!r} is not supported for H5 resolution")
+            raise NotImplementedError(
+                f"pose_stream={pose_stream!r} is not supported for H5 resolution "
+                "(kpMS is pose-only)"
+            )
     except OSError:
         return False
 
@@ -120,13 +123,13 @@ def resolve_canonical_trial_h5(
     manifest: TrialManifest,
     db_path: Path | str,
     *,
-    pose_stream: PoseStream = "anatomical",
+    pose_stream: PoseStream | str = "pose",
 ) -> Path | None:
     """
     Resolve the HDF5 file that holds tracking pose for a manifest row.
 
-    For ``pose_stream='anatomical'``, checks ``tracking/anatomical``.
-    For ``pose_stream='blob'``, checks ``tracking/blob``.
+    For ``pose`` / legacy ``anatomical``, checks ``tracking/pose`` then
+    ``tracking/anatomical``. For ``blob``, checks ``tracking/blob`` (QC only).
 
     Returns ``None`` when neither ``input_h5_path`` nor ``db_path`` contains pose.
     """

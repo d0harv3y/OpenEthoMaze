@@ -107,7 +107,9 @@ def resolve_results_h5_path(
     if results_h5 is not None:
         return Path(results_h5)
     root = Path(kpms_root)
-    apply_path = root / "anatomical" / f"seed_{seed}" / "results_apply.h5"
+    apply_path = root / "pose" / f"seed_{seed}" / "results_apply.h5"
+    if not apply_path.is_file():
+        apply_path = root / "anatomical" / f"seed_{seed}" / "results_apply.h5"
     if apply_path.is_file():
         return apply_path
     fit_path = root / "results.h5"
@@ -126,7 +128,11 @@ def resolve_grammar_results_h5(
     resolved = resolve_results_h5_path(kpms_root, seed, results_h5=results_h5)
     if resolved.is_file():
         return resolved
-    raise FileNotFoundError(f"No kpMS results at {resolved} " f"(expected anatomical/seed_{seed}/results_apply.h5 or " f"{Path(kpms_root) / 'results.h5'}; pass --results-h5)")
+    raise FileNotFoundError(
+        f"No kpMS results at {resolved} "
+        f"(expected pose/seed_{seed}/results_apply.h5 or "
+        f"{Path(kpms_root) / 'results.h5'}; pass --results-h5)"
+    )
 
 
 def discover_compile_seeds(
@@ -246,8 +252,10 @@ def group_mi_sliced_tests_csv(stimulus_mi: Path | str) -> Path:
 
 
 def discover_anatomical_seeds(kpms_root: Path | str) -> tuple[str, ...]:
-    """Return sorted seed ids with ``anatomical/seed_*/results_apply.h5``."""
-    root = Path(kpms_root) / "anatomical"
+    """Return sorted seed ids with ``pose/seed_*/results_apply.h5`` (legacy anatomical/)."""
+    root = Path(kpms_root) / "pose"
+    if not root.is_dir():
+        root = Path(kpms_root) / "anatomical"
     if not root.is_dir():
         return ()
     seeds: list[str] = []

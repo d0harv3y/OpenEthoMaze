@@ -1,19 +1,17 @@
 """
-HDF5 read/write for tracking v2 groups (``tracking/anatomical``, ``tracking/blob``).
+HDF5 read/write for tracking v2 groups (``tracking/pose``, ``tracking/blob``).
 
 See ``docs/h5_tracking_contract.md``.
 
-**Batch I/O (T0)** — :func:`write_anatomical_tracking`, :func:`read_anatomical_tracking`,
+**Batch I/O** — :func:`write_pose_tracking`, :func:`read_pose_tracking`,
 :func:`write_blob_tracking`, :func:`read_blob_tracking`.
 
-**Acquisition buffer (T1a)** — :class:`AnatomicalTrackingBuffer` accumulates per-camera-tick
-pose rows during a trial; :meth:`~AnatomicalTrackingBuffer.append_frame` stores
-``frame_index``, per-node ``x`` / ``y`` / ``score`` / ``valid``; :meth:`~AnatomicalTrackingBuffer.flush`
-writes ``tracking/anatomical`` via :func:`write_anatomical_tracking` (HDF5 ``xy`` dataset, shape
-``(T, K, 2)``, same layout as blob) and bumps schema to v2.
-:class:`BlobTrackingBuffer` mirrors this for ``tracking/blob`` (T1d).
-Module-level :func:`append_anatomical_frame` and :func:`flush_anatomical_tracking_buffer`
-are thin wrappers for callers that prefer a functional style.
+Legacy aliases ``write_anatomical_tracking`` / ``read_anatomical_tracking`` /
+``has_anatomical_tracking`` remain for callers; new writes go to ``tracking/pose``.
+Readers prefer ``pose``, then legacy ``anatomical``.
+
+**Acquisition buffer** — :class:`AnatomicalTrackingBuffer` (pose buffer) flushes to
+``tracking/pose``. :class:`BlobTrackingBuffer` writes ``tracking/blob``.
 
 Empty buffers skip HDF5 writes on flush (no partial ``tracking/`` group).
 """
@@ -32,19 +30,25 @@ from maze.core.h5_layout import ensure_group, write_json_attr
 from maze.core.schema import (
     CONTROLLER_SCHEMA_VERSION_V2,
     TRACKING_ANATOMICAL_GROUP,
-    TRACKING_ANATOMICAL_XY_DATASET,
     TRACKING_BLOB_GROUP,
     TRACKING_BLOB_HEADING_DATASET,
     TRACKING_BLOB_XY_DATASET,
     TRACKING_FRAME_INDEX_DATASET,
     TRACKING_GROUP,
+    TRACKING_POSE_GROUP,
+    TRACKING_POSE_XY_DATASET,
     TRACKING_SCORE_DATASET,
     TRACKING_VALID_DATASET,
     TRACKING_X_DATASET,
     TRACKING_Y_DATASET,
 )
 
-PoseSource = Literal["sleap_live", "sleap_import", "dlc_import"]
+PoseSource = Literal[
+    "sleap_live",
+    "sleap_import",
+    "dlc_import",
+    "superanimal_topviewmouse",
+]
 BlobSource = Literal["backup_live", "offline_retrack"]
 
 
@@ -79,35 +83,50 @@ def has_tracking_group(g_trial: h5py.Group) -> bool:
     return TRACKING_GROUP in g_trial
 
 
-def _anatomical_has_pose_datasets(g_anat: h5py.Group) -> bool:
-    if TRACKING_ANATOMICAL_XY_DATASET in g_anat:
+def _pose_subgroup_has_datasets(g_pose: h5py.Group) -> bool:
+    if TRACKING_POSE_XY_DATASET in g_pose:
         return True
-    return TRACKING_X_DATASET in g_anat and TRACKING_Y_DATASET in g_anat
+    return TRACKING_X_DATASET in g_pose and TRACKING_Y_DATASET in g_pose
 
 
-def _read_anatomical_xy(g_anat: h5py.Group) -> tuple[np.ndarray, np.ndarray]:
-    """Load anatomical ``x``/``y`` from unified ``xy`` or legacy split datasets."""
-    if TRACKING_ANATOMICAL_XY_DATASET in g_anat:
-        xy = g_anat[TRACKING_ANATOMICAL_XY_DATASET][:].astype(np.float32, copy=False)
+def _read_pose_xy(g_pose: h5py.Group) -> tuple[np.ndarray, np.ndarray]:
+    """Load pose ``x``/``y`` from unified ``xy`` or legacy split datasets."""
+    if TRACKING_POSE_XY_DATASET in g_pose:
+        xy = g_pose[TRACKING_POSE_XY_DATASET][:].astype(np.float32, copy=False)
         if xy.ndim != 3 or xy.shape[-1] != 2:
-            raise ValueError(f"anatomical xy shape {xy.shape} != (T, K, 2)")
+            raise ValueError(f"pose xy shape {xy.shape} != (T, K, 2)")
         return xy[..., 0], xy[..., 1]
-    x = g_anat[TRACKING_X_DATASET][:].astype(np.float32, copy=False)
-    y = g_anat[TRACKING_Y_DATASET][:].astype(np.float32, copy=False)
+    x = g_pose[TRACKING_X_DATASET][:].astype(np.float32, copy=False)
+    y = g_pose[TRACKING_Y_DATASET][:].astype(np.float32, copy=False)
     return x, y
 
 
-def has_anatomical_tracking(g_trial: h5py.Group) -> bool:
-    """Return True when ``tracking/anatomical`` exists with required datasets."""
+def _resolve_pose_subgroup(g_trial: h5py.Group) -> h5py.Group | None:
+    """Prefer ``tracking/pose``, else legacy ``tracking/anatomical``."""
     g_tracking = g_trial.get(TRACKING_GROUP)
-    if g_tracking is None or TRACKING_ANATOMICAL_GROUP not in g_tracking:
-        return False
-    g_anat = g_tracking[TRACKING_ANATOMICAL_GROUP]
-    return (
-        TRACKING_FRAME_INDEX_DATASET in g_anat
-        and _anatomical_has_pose_datasets(g_anat)
-        and TRACKING_SCORE_DATASET in g_anat
-    )
+    if g_tracking is None:
+        return None
+    for name in (TRACKING_POSE_GROUP, TRACKING_ANATOMICAL_GROUP):
+        if name not in g_tracking:
+            continue
+        g_pose = g_tracking[name]
+        if (
+            TRACKING_FRAME_INDEX_DATASET in g_pose
+            and _pose_subgroup_has_datasets(g_pose)
+            and TRACKING_SCORE_DATASET in g_pose
+        ):
+            return g_pose
+    return None
+
+
+def has_pose_tracking(g_trial: h5py.Group) -> bool:
+    """Return True when ``tracking/pose`` or legacy ``tracking/anatomical`` is present."""
+    return _resolve_pose_subgroup(g_trial) is not None
+
+
+def has_anatomical_tracking(g_trial: h5py.Group) -> bool:
+    """Alias for :func:`has_pose_tracking` (legacy name)."""
+    return has_pose_tracking(g_trial)
 
 
 def has_blob_tracking(g_trial: h5py.Group) -> bool:
@@ -126,8 +145,8 @@ def has_blob_tracking(g_trial: h5py.Group) -> bool:
 
 
 @dataclass(frozen=True)
-class AnatomicalTrackingData:
-    """Dense per-frame anatomical pose from ``tracking/anatomical``."""
+class PoseTrackingData:
+    """Dense per-frame pose from ``tracking/pose`` (or legacy ``tracking/anatomical``)."""
 
     frame_index: np.ndarray
     x: np.ndarray
@@ -138,6 +157,10 @@ class AnatomicalTrackingData:
     fps: float
     valid: np.ndarray | None = None
     pose_model_path: str = ""
+
+
+# Legacy alias — same dataclass.
+AnatomicalTrackingData = PoseTrackingData
 
 
 @dataclass(frozen=True)
@@ -160,7 +183,7 @@ class AnatomicalTrackingBuffer:
     """
     In-memory accumulator for live anatomical pose during acquisition.
 
-    Append one row per camera tick, then :meth:`flush` to ``tracking/anatomical`` at trial
+    Append one row per camera tick, then :meth:`flush` to ``tracking/pose`` at trial
     ``stop()``. Metadata (``node_names``, ``pose_source``, ``fps``) is fixed at construction.
     """
 
@@ -226,9 +249,9 @@ class AnatomicalTrackingBuffer:
         h5: h5py.File | None = None,
     ) -> h5py.Group | None:
         """
-        Write buffered frames to ``tracking/anatomical``.
+        Write buffered frames to ``tracking/pose``.
 
-        Returns the anatomical group, or ``None`` when the buffer is empty (no HDF5 write).
+        Returns the pose group, or ``None`` when the buffer is empty (no HDF5 write).
         """
         if not self._frame_indices:
             return None
@@ -239,7 +262,7 @@ class AnatomicalTrackingBuffer:
                 raise RuntimeError("valid row count mismatch")
             valid = np.stack(self._valid_rows, axis=0)
 
-        return write_anatomical_tracking(
+        return write_pose_tracking(
             g_trial,
             frame_index=np.asarray(self._frame_indices, dtype=np.uint32),
             x=np.stack(self._x_rows, axis=0),
@@ -272,7 +295,7 @@ def flush_anatomical_tracking_buffer(
     *,
     h5: h5py.File | None = None,
 ) -> h5py.Group | None:
-    """Flush an :class:`AnatomicalTrackingBuffer` to ``tracking/anatomical``."""
+    """Flush an :class:`AnatomicalTrackingBuffer` to ``tracking/pose``."""
     return buffer.flush(g_trial, h5=h5)
 
 
@@ -348,7 +371,7 @@ class BlobTrackingBuffer:
         )
 
 
-def write_anatomical_tracking(
+def write_pose_tracking(
     g_trial: h5py.Group,
     *,
     frame_index: np.ndarray,
@@ -356,16 +379,17 @@ def write_anatomical_tracking(
     y: np.ndarray,
     score: np.ndarray,
     node_names: tuple[str, ...] | list[str],
-    pose_source: PoseSource,
+    pose_source: PoseSource | str,
     fps: float,
     pose_model_path: str = "",
     valid: np.ndarray | None = None,
     h5: h5py.File | None = None,
 ) -> h5py.Group:
     """
-    Write or replace ``tracking/anatomical`` under a trial group.
+    Write or replace ``tracking/pose`` under a trial group.
 
     When ``h5`` is provided, bumps ``metadata/controller_schema_version`` to v2.
+    Does not delete a legacy ``tracking/anatomical`` sibling if present.
     """
     frame_index_arr = np.asarray(frame_index, dtype=np.uint32)
     x_arr = np.asarray(x, dtype=np.float32)
@@ -381,63 +405,131 @@ def write_anatomical_tracking(
         raise ValueError(f"score shape {score_arr.shape} != x shape {x_arr.shape}")
 
     g_tracking = g_trial.require_group(TRACKING_GROUP)
-    g_anat = g_tracking.require_group(TRACKING_ANATOMICAL_GROUP)
+    g_pose = g_tracking.require_group(TRACKING_POSE_GROUP)
 
     xy_arr = np.stack([x_arr, y_arr], axis=-1)
 
-    _write_dataset(g_anat, TRACKING_FRAME_INDEX_DATASET, frame_index_arr)
-    _write_dataset(g_anat, TRACKING_ANATOMICAL_XY_DATASET, xy_arr)
+    _write_dataset(g_pose, TRACKING_FRAME_INDEX_DATASET, frame_index_arr)
+    _write_dataset(g_pose, TRACKING_POSE_XY_DATASET, xy_arr)
     for legacy_name in (TRACKING_X_DATASET, TRACKING_Y_DATASET):
-        if legacy_name in g_anat:
-            del g_anat[legacy_name]
-    _write_dataset(g_anat, TRACKING_SCORE_DATASET, score_arr)
+        if legacy_name in g_pose:
+            del g_pose[legacy_name]
+    _write_dataset(g_pose, TRACKING_SCORE_DATASET, score_arr)
     if valid is not None:
         valid_arr = np.asarray(valid, dtype=np.uint8)
         if valid_arr.shape != x_arr.shape:
             raise ValueError(f"valid shape {valid_arr.shape} != x shape {x_arr.shape}")
-        _write_dataset(g_anat, TRACKING_VALID_DATASET, valid_arr)
-    elif TRACKING_VALID_DATASET in g_anat:
-        del g_anat[TRACKING_VALID_DATASET]
+        _write_dataset(g_pose, TRACKING_VALID_DATASET, valid_arr)
+    elif TRACKING_VALID_DATASET in g_pose:
+        del g_pose[TRACKING_VALID_DATASET]
 
-    write_json_attr(g_anat, "node_names", list(node_names))
-    g_anat.attrs["pose_source"] = pose_source
-    g_anat.attrs["fps"] = float(fps)
+    write_json_attr(g_pose, "node_names", list(node_names))
+    g_pose.attrs["pose_source"] = pose_source
+    g_pose.attrs["fps"] = float(fps)
     if pose_model_path:
-        g_anat.attrs["pose_model_path"] = pose_model_path
-    elif "pose_model_path" in g_anat.attrs:
-        del g_anat.attrs["pose_model_path"]
+        g_pose.attrs["pose_model_path"] = pose_model_path
+    elif "pose_model_path" in g_pose.attrs:
+        del g_pose.attrs["pose_model_path"]
 
     if h5 is not None:
         ensure_controller_schema_v2(h5)
 
-    return g_anat
+    return g_pose
 
 
-def read_anatomical_tracking(g_trial: h5py.Group) -> AnatomicalTrackingData | None:
-    """Read ``tracking/anatomical``; return None when absent or incomplete."""
-    if not has_anatomical_tracking(g_trial):
+def write_anatomical_tracking(
+    g_trial: h5py.Group,
+    *,
+    frame_index: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    score: np.ndarray,
+    node_names: tuple[str, ...] | list[str],
+    pose_source: PoseSource | str,
+    fps: float,
+    pose_model_path: str = "",
+    valid: np.ndarray | None = None,
+    h5: h5py.File | None = None,
+) -> h5py.Group:
+    """Alias for :func:`write_pose_tracking` (writes ``tracking/pose``)."""
+    return write_pose_tracking(
+        g_trial,
+        frame_index=frame_index,
+        x=x,
+        y=y,
+        score=score,
+        node_names=node_names,
+        pose_source=pose_source,
+        fps=fps,
+        pose_model_path=pose_model_path,
+        valid=valid,
+        h5=h5,
+    )
+
+
+def read_pose_tracking(g_trial: h5py.Group) -> PoseTrackingData | None:
+    """Read ``tracking/pose`` or legacy ``tracking/anatomical``; None if absent."""
+    g_pose = _resolve_pose_subgroup(g_trial)
+    if g_pose is None:
         return None
 
-    g_anat = g_trial[TRACKING_GROUP][TRACKING_ANATOMICAL_GROUP]
-    node_names_raw = _load_json_attr(g_anat, "node_names")
+    node_names_raw = _load_json_attr(g_pose, "node_names")
     if not isinstance(node_names_raw, list):
         return None
 
     valid = None
-    if TRACKING_VALID_DATASET in g_anat:
-        valid = g_anat[TRACKING_VALID_DATASET][:].astype(np.uint8, copy=False)
+    if TRACKING_VALID_DATASET in g_pose:
+        valid = g_pose[TRACKING_VALID_DATASET][:].astype(np.uint8, copy=False)
 
-    x_arr, y_arr = _read_anatomical_xy(g_anat)
-    return AnatomicalTrackingData(
-        frame_index=g_anat[TRACKING_FRAME_INDEX_DATASET][:].astype(np.uint32, copy=False),
+    x_arr, y_arr = _read_pose_xy(g_pose)
+    return PoseTrackingData(
+        frame_index=g_pose[TRACKING_FRAME_INDEX_DATASET][:].astype(np.uint32, copy=False),
         x=x_arr,
         y=y_arr,
-        score=g_anat[TRACKING_SCORE_DATASET][:].astype(np.float32, copy=False),
+        score=g_pose[TRACKING_SCORE_DATASET][:].astype(np.float32, copy=False),
         valid=valid,
         node_names=tuple(str(n) for n in node_names_raw),
-        pose_source=str(_decode_attr(g_anat.attrs.get("pose_source", ""))),
-        pose_model_path=str(_decode_attr(g_anat.attrs.get("pose_model_path", ""))),
-        fps=float(g_anat.attrs.get("fps", 0.0)),
+        pose_source=str(_decode_attr(g_pose.attrs.get("pose_source", ""))),
+        pose_model_path=str(_decode_attr(g_pose.attrs.get("pose_model_path", ""))),
+        fps=float(g_pose.attrs.get("fps", 0.0)),
+    )
+
+
+def read_anatomical_tracking(g_trial: h5py.Group) -> AnatomicalTrackingData | None:
+    """Alias for :func:`read_pose_tracking`."""
+    return read_pose_tracking(g_trial)
+
+
+def pose_tracking_to_trace_data(
+    pose: PoseTrackingData,
+    *,
+    source_path: str = "",
+) -> "TraceData":
+    """Convert dense H5 pose rows into pipeline :class:`TraceData`."""
+    from maze.pipeline.io.sleap_loader import TraceData
+
+    t = int(pose.frame_index.shape[0])
+    k = len(pose.node_names)
+    traces: dict[str, dict[str, np.ndarray]] = {}
+    for i, name in enumerate(pose.node_names):
+        if i >= k:
+            break
+        if pose.valid is not None:
+            visible = np.asarray(pose.valid[:, i], dtype=bool)
+        else:
+            visible = np.isfinite(pose.x[:, i]) & np.isfinite(pose.y[:, i])
+        traces[name] = {
+            "x": np.asarray(pose.x[:, i], dtype=np.float64),
+            "y": np.asarray(pose.y[:, i], dtype=np.float64),
+            "score": np.asarray(pose.score[:, i], dtype=np.float32),
+            "visible": visible,
+        }
+    return TraceData(
+        traces=traces,
+        node_names=list(pose.node_names),
+        n_frames=t,
+        fps=float(pose.fps) if pose.fps else 0.0,
+        source_path=source_path or f"h5:{pose.pose_source}",
     )
 
 

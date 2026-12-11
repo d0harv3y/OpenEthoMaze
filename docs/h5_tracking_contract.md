@@ -26,8 +26,9 @@ Under `/animal_id/session_id/trial_id/`:
 
 ```
 tracking/
-  anatomical/          # SLEAP, DLC, or equivalent full skeleton
-  blob/                # backup contour pseudo-keypoints (E6 stream B)
+  pose/                # primary dense skeleton (new writes; was anatomical)
+  anatomical/          # legacy name — readers still accept
+  blob/                # backup contour storage only (not a kpMS peer stream)
 ambulation_metrics/    # unchanged role: derived metrics + controller spot paths
 ethogram/              # E4: per-frame syllable_id per stream (optional)
 ```
@@ -36,9 +37,11 @@ Do **not** overload `ambulation_metrics` with eight separate full-length node ta
 
 ---
 
-## `tracking/anatomical`
+## `tracking/pose` (primary; legacy `tracking/anatomical`)
 
 Dense per-frame pose aligned to the **acquisition video timeline** (same `frame_index` semantics as `ambulation_metrics/*/xy`).
+
+**New writes** use group name `pose`. Readers resolve `pose` → legacy `anatomical` → sidecar.
 
 | Dataset / attr | Shape / type | Notes |
 |----------------|--------------|-------|
@@ -46,8 +49,8 @@ Dense per-frame pose aligned to the **acquisition video timeline** (same `frame_
 | `xy` | `(T, K, 2) float32` | Vertex coordinates; `NaN` where missing (mirrors `tracking/blob/xy`) |
 | `score` | `(T, K) float32` | Confidence; 0 where absent |
 | `valid` | `(T, K) uint8` | Optional explicit mask (else derive from finite xy + score threshold) |
-| Attr `node_names` | JSON list[str] | Order matches K; prefer `STANDARD_NODE_NAMES` subset/order when possible |
-| Attr `pose_source` | str | `sleap_live` \| `sleap_import` \| `dlc_import` |
+| Attr `node_names` | JSON list[str] | Order matches K; SA-TVM 27 or `STANDARD_NODE_NAMES` |
+| Attr `pose_source` | str | `sleap_live` \| `sleap_import` \| `dlc_import` \| `superanimal_topviewmouse` |
 | Attr `pose_model_path` | str | Checkpoint or `.slp` used (provenance) |
 | Attr `fps` | float | Same as video / ambulation tables |
 
@@ -57,11 +60,13 @@ Dense per-frame pose aligned to the **acquisition video timeline** (same `frame_
 2. **Import / analyze:** `process_trial` or a dedicated `persist_pose_to_h5` step after `load_sleap_file`, if `tracking/anatomical` missing or `overwrite_pose=true`.
 3. **Virtual acquisition / batch inference:** write here when promoting predictions into controller DB.
 
-**Read priority for kpMS** (`build_kpms_inputs` future behavior):
+**Read priority for kpMS** (`build_kpms_inputs`):
 
-1. `tracking/anatomical` in the **canonical trial H5** for that manifest row (see below).
+1. `tracking/pose` (else legacy `tracking/anatomical`) in the **canonical trial H5**.
 2. Else `manifest.sleap_path` (legacy sidecar).
 3. Else skip trial with reason `missing_pose`.
+
+kpMS is **pose-only** (no blob/fused product streams).
 
 `TrialManifest.sleap_path` becomes a **provenance pointer**, not a hard dependency.
 

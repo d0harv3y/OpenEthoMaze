@@ -123,7 +123,7 @@ def test_anatomical_round_trip(tmp_path: Path) -> None:
         assert loaded.fps == pytest.approx(30.0)
         assert loaded.pose_model_path == "/models/mouse_pose.slp"
 
-        g_anat = g_trial["tracking/anatomical"]
+        g_anat = g_trial["tracking/pose"]
         assert TRACKING_ANATOMICAL_XY_DATASET in g_anat
         assert "x" not in g_anat
         assert "y" not in g_anat

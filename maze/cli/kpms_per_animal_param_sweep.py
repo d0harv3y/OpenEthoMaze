@@ -64,7 +64,7 @@ def _animal_project_dir(output_root: Path, bundle: NorAnimalBundle) -> Path:
 
 
 def _model_dir(project_dir: Path, model_name: str) -> Path:
-    return project_dir / "anatomical" / model_name
+    return project_dir / "pose" / model_name
 
 
 def _log_path(project_dir: Path, model_name: str) -> Path:
@@ -139,7 +139,7 @@ def _build_fit_cmd(
         "--balance-by",
         "animal_id",
         "--pose-stream",
-        "anatomical",
+        "pose",
         "--no-enrich-labels",
         "--stage1-kappa",
         str(job.stage1_kappa),
@@ -374,7 +374,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"num_states:      {list(args.num_states)}")
     print(f"conf_threshold:  {args.conf_threshold}")
     print(f"Plan:            {plan_path}")
-    print("Pose stream:     anatomical (SLEAP-only manifests)")
+    print("Pose stream:     pose")
     print()
 
     # Prepare per-animal project dirs + manifests first.

@@ -29,6 +29,9 @@ VIDEO_PATH_PREFIX_REMAPS: list[tuple[str, str]] = [
 
 # Optional: override consolidated pipeline HDF5 output location.
 # OUTPUT_H5 = Path(r"E:\analysis\maze_results.h5")
+#
+# SA-TVM batch (other machine): use a *new dated* file — never archival ehram_results.h5:
+# OUTPUT_H5 = Path(r"D:\analysis\ehram_results_sa_tvm_YYYYMMDD.h5")
 
 # Optional: discovery profile tweaks (uncomment to customize).
 # from maze.pipeline.discovery_profiles import DiscoveryProfile

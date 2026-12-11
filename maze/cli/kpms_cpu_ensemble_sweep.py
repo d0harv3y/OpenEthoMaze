@@ -39,7 +39,8 @@ from maze.kpms.ensemble_watchdog import (
 from maze.kpms.project_paths import POSE_STREAM_CHOICES
 
 DEFAULT_SEEDS = (5, 13, 42, 67, 111)
-DEFAULT_STREAMS = POSE_STREAM_CHOICES
+#: Pose-only product (ticket 09); no blob/fused matrix.
+DEFAULT_STREAMS: tuple[str, ...] = ("pose",)
 OOM_WATCH_PATTERNS = (
     "RESOURCE_EXHAUSTED",
     "Out of memory",

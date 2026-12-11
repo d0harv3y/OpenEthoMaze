@@ -53,7 +53,7 @@ def _repo_root_from_here() -> Path:
 
 
 def _model_dir(project_dir: Path, job: ParamscanJob) -> Path:
-    return project_dir / "anatomical" / job.model_name
+    return project_dir / "pose" / job.model_name
 
 
 def _log_path(project_dir: Path, job: ParamscanJob) -> Path:
@@ -121,7 +121,7 @@ def _build_fit_cmd(args: argparse.Namespace, job: ParamscanJob) -> list[str]:
         "--balance-by",
         args.balance_by,
         "--pose-stream",
-        "anatomical",
+        "pose",
         "--stage1-kappa",
         str(job.stage1_kappa),
         "--stage2-kappa",
@@ -228,7 +228,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
             "(default 27 anatomical full fits)."
         )
     )
-    p.add_argument("--project-dir", type=Path, required=True, help="kpMS root (parent of anatomical/)")
+    p.add_argument("--project-dir", type=Path, required=True, help="kpMS root (parent of pose/)")
     p.add_argument("--manifest-csv", type=Path, required=True)
     p.add_argument(
         "--repo-root",
@@ -304,7 +304,7 @@ def main(argv: list[str] | None = None) -> None:
     print(f"conf_threshold: {list(args.conf_threshold)}")
     print(f"Jobs:           {len(jobs)}")
     print(f"Sweep plan:     {plan_path}")
-    print("Pose stream:    anatomical only")
+    print("Pose stream:    pose only")
     print("JAX_PLATFORMS=cpu (via subprocess env)")
     print()
 

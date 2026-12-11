@@ -7,6 +7,8 @@ data/
 outputs/
 inputmap/
 logs/
+*/out/
+*/outputs/
 #scratch/
 my_todo*.txt
 teach/
@@ -61,6 +63,11 @@ desktop.ini
 # Data / large artifacts (tune as needed)
 *.h5
 *.mp4
+
+# Torch / DLC pose checkpoints (>100 MB — GitHub rejects plain git blobs).
+# Keep README + yaml under inputs/models/; copy *.pt from lab share (or HF later).
+inputs/models/**/*.pt
+*.pt
 
 # Per-machine path overrides (copy paths_local.example.py → paths_local.py)
 maze/pipeline/paths_local.py

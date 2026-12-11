@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from maze.kpms.fit_config import FitConfig
 from maze.kpms.paramscan import (
     DEFAULT_STAGE1_KAPPA,
@@ -62,6 +64,7 @@ def test_vast_conf_grid_is_27_jobs() -> None:
 
 
 def test_fit_run_config_hyperparams_from_args() -> None:
+    pytest.importorskip("keypoint_moseq")
     from maze.kpms.fit import fit_run_config_from_args
 
     class Args:
@@ -75,7 +78,7 @@ def test_fit_run_config_hyperparams_from_args() -> None:
         balance_by = "sex,condition,strain"
         no_enrich_labels = False
         force_new = True
-        pose_stream = "anatomical"
+        pose_stream = "pose"
         float32 = False
         stage1_kappa = 1e8
         stage2_kappa = 3e4
@@ -91,6 +94,7 @@ def test_fit_run_config_hyperparams_from_args() -> None:
 
 
 def test_fit_run_config_defaults_when_hyperparams_omitted() -> None:
+    pytest.importorskip("keypoint_moseq")
     from maze.kpms.fit import fit_run_config_from_args
 
     class Args:
@@ -104,7 +108,7 @@ def test_fit_run_config_defaults_when_hyperparams_omitted() -> None:
         balance_by = "sex"
         no_enrich_labels = False
         force_new = False
-        pose_stream = "anatomical"
+        pose_stream = "pose"
         float32 = False
         stage1_kappa = None
         stage2_kappa = None

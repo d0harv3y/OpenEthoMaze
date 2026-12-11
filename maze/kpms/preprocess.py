@@ -130,22 +130,14 @@ class KpmsPreprocessConfig:
     retain_all_frames: bool = False
     #: Results / cohort HDF5 passed to apply or fit; used when ``input_h5_path`` is empty.
     db_path: Path | None = None
-    #: Pose stream: anatomical (A), blob (B), fused (C = A∥B).
-    pose_stream: PoseStream = "anatomical"
+    #: Pose product only (``pose``; legacy ``anatomical`` accepted).
+    pose_stream: PoseStream = "pose"
     #: Minimum keypoint confidence for frame retention (must match fit/apply).
     conf_threshold: float = _KPMS_CONF_THRESHOLD
 
 
 def _effective_db_path(cfg: KpmsPreprocessConfig) -> Path:
     return Path(cfg.db_path) if cfg.db_path is not None else Path("")
-
-
-def _bodyparts_for_stream(pose_stream: PoseStream) -> tuple[str, ...]:
-    if pose_stream == "blob":
-        return BLOB_NODE_NAMES
-    if pose_stream == "fused":
-        return STANDARD_NODE_NAMES + BLOB_NODE_NAMES
-    return STANDARD_NODE_NAMES
 
 
 _FusedStreamTensors = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
@@ -158,33 +150,38 @@ def build_kpms_inputs(
     """
     Convert trial manifests into kpMS-ready coordinates/confidences.
 
-    Stream A (``pose_stream='anatomical'``): read order per trial is
-    ``tracking/anatomical`` in canonical trial H5, then ``sleap_path`` sidecar,
-    else skip with ``missing_pose``.
-
-    Stream B (``pose_stream='blob'``): ``tracking/blob`` in canonical trial H5 only;
-    no sleap fallback.
-
-    Stream C (``pose_stream='fused'``): concatenate anatomical + blob per ``frame_index``.
-    Missing stream halves are ``NaN`` coordinates with zero confidence.
+    Pose-only: read ``tracking/pose`` (else legacy ``tracking/anatomical``) from
+    canonical trial H5, then ``sleap_path`` sidecar, else skip ``missing_pose``.
+    Bodypart order comes from H5 ``node_names`` (e.g. SA-TVM 27), falling back to
+    ``STANDARD_NODE_NAMES`` for legacy SLEAP sidecars.
 
     Returns:
       (coordinates, confidences, bodyparts, skipped_trial_keys)
     """
+    from .heading_idxs import normalize_pose_stream
+
+    normalize_pose_stream(cfg.pose_stream)
+
     coordinates: dict[str, np.ndarray] = {}
     confidences: dict[str, np.ndarray] = {}
     skipped: list[str] = []
     db_path = _effective_db_path(cfg)
-    bodyparts = list(_bodyparts_for_stream(cfg.pose_stream))
+    bodyparts: list[str] | None = None
 
     for m in manifests:
         trial_key = m.kpms_results_dict_key
-        loaded = _load_pose_for_manifest(m, db_path, cfg)
+        loaded = _load_anatomical_for_manifest(m, db_path, cfg)
         if isinstance(loaded, str):
             skipped.append(f"{trial_key}:{loaded}")
             continue
 
-        arr_xy, arr_conf, keep = loaded
+        arr_xy, arr_conf, keep, names = loaded
+        if bodyparts is None:
+            bodyparts = list(names)
+        elif list(names) != bodyparts:
+            skipped.append(f"{trial_key}:bodypart_mismatch")
+            continue
+
         if int(keep.sum()) < cfg.min_fragment_frames:
             skipped.append(f"{trial_key}:too_short_after_filter")
             continue
@@ -202,6 +199,9 @@ def build_kpms_inputs(
             continue
         coordinates[trial_key], confidences[trial_key] = finalized
 
+    if bodyparts is None:
+        bodyparts = list(STANDARD_NODE_NAMES)
+
     return coordinates, confidences, bodyparts, skipped
 
 
@@ -210,12 +210,12 @@ def _load_pose_for_manifest(
     db_path: Path,
     cfg: KpmsPreprocessConfig,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | str:
-    """Return ``(xy, conf, keep)`` or a skip reason string."""
-    if cfg.pose_stream == "fused":
-        return _load_fused_for_manifest(manifest, db_path, cfg)
-    if cfg.pose_stream == "blob":
-        return _load_blob_for_manifest(manifest, db_path, cfg)
-    return _load_anatomical_for_manifest(manifest, db_path, cfg)
+    """Return ``(xy, conf, keep)`` or a skip reason string (pose-only)."""
+    loaded = _load_anatomical_for_manifest(manifest, db_path, cfg)
+    if isinstance(loaded, str):
+        return loaded
+    xy, conf, keep, _names = loaded
+    return xy, conf, keep
 
 
 def _load_fused_for_manifest(
@@ -245,7 +245,7 @@ def _try_load_anatomical_tensors(
         )
         pose = load_anatomical_from_h5(canonical, key)
         if pose is not None:
-            arr_xy, arr_conf, keep = _preprocess_h5_pose(pose, cfg)
+            arr_xy, arr_conf, keep, _names = _preprocess_h5_pose(pose, cfg)
             return (
                 np.asarray(pose.frame_index, dtype=np.uint32),
                 arr_xy,
@@ -371,8 +371,8 @@ def _load_anatomical_for_manifest(
     manifest: TrialManifest,
     db_path: Path,
     cfg: KpmsPreprocessConfig,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray] | str:
-    canonical = resolve_canonical_trial_h5(manifest, db_path, pose_stream="anatomical")
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[str, ...]] | str:
+    canonical = resolve_canonical_trial_h5(manifest, db_path, pose_stream="pose")
     if canonical is not None:
         key = TrialKey(
             animal_id=str(manifest.animal_id),
@@ -402,29 +402,31 @@ def _load_anatomical_for_manifest(
 def _preprocess_sleap_trace(
     trace: TraceData,
     cfg: KpmsPreprocessConfig,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[str, ...]]:
     trace = apply_jump_filter(
         trace,
         max_jump_cm=cfg.jump_filter_cm,
         px_per_cm=cfg.px_per_cm,
         lookahead_frames=cfg.jump_filter_lookahead_frames,
     )
+    node_names = tuple(trace.node_names) if trace.node_names else STANDARD_NODE_NAMES
     processed = process_trace_data(
         trace.traces,
-        trace.node_names,
+        list(node_names),
         TraceProcessingParams(),
     )
-    arr_xy, arr_conf = _stack_anatomical_nodes(processed, trace.n_frames)
+    arr_xy, arr_conf = _stack_pose_nodes(processed, trace.n_frames, node_names)
     valid_frames = filter_frames_no_animal(trace.traces, trace.n_frames)
     keep = valid_frames
-    return arr_xy, arr_conf, keep
+    return arr_xy, arr_conf, keep, node_names
 
 
 def _preprocess_h5_pose(
     pose: AnatomicalPoseLoad,
     cfg: KpmsPreprocessConfig,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, tuple[str, ...]]:
     traces, node_names, n_frames = _anatomical_pose_to_traces(pose)
+    names = tuple(node_names)
     if pose.pose_source != "sleap_live":
         trace = TraceData(traces=traces, node_names=node_names, n_frames=n_frames)
         trace = apply_jump_filter(
@@ -435,13 +437,14 @@ def _preprocess_h5_pose(
         )
         traces = trace.traces
         node_names = trace.node_names
+        names = tuple(node_names)
         n_frames = trace.n_frames
 
-    processed = process_trace_data(traces, node_names, TraceProcessingParams())
-    arr_xy, arr_conf = _stack_anatomical_nodes(processed, n_frames)
+    processed = process_trace_data(traces, list(names), TraceProcessingParams())
+    arr_xy, arr_conf = _stack_pose_nodes(processed, n_frames, names)
     valid_frames = filter_frames_no_animal(traces, n_frames)
     keep = valid_frames
-    return arr_xy, arr_conf, keep
+    return arr_xy, arr_conf, keep, names
 
 
 def _preprocess_h5_blob(
@@ -482,16 +485,18 @@ def _anatomical_pose_to_traces(
     return traces, [str(n) for n in pose.node_names], n_frames
 
 
-def _stack_anatomical_nodes(
+def _stack_pose_nodes(
     processed_traces: dict[str, dict[str, np.ndarray]],
     n_frames: int,
+    bodyparts: tuple[str, ...] | list[str],
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Stack pipeline traces into kpMS tensor shapes for stream A."""
-    k = len(STANDARD_NODE_NAMES)
+    """Stack pipeline traces into kpMS tensor shapes for the pose product."""
+    names = tuple(bodyparts) if bodyparts else STANDARD_NODE_NAMES
+    k = len(names)
     xy = np.full((n_frames, k, 2), np.nan, dtype=np.float32)
     conf = np.zeros((n_frames, k), dtype=np.float32)
 
-    for i, node_name in enumerate(STANDARD_NODE_NAMES):
+    for i, node_name in enumerate(names):
         node = processed_traces.get(node_name)
         if node is None:
             continue
@@ -504,6 +509,14 @@ def _stack_anatomical_nodes(
         xy[:, i, 1] = y
         conf[:, i] = score
     return xy, conf
+
+
+def _stack_anatomical_nodes(
+    processed_traces: dict[str, dict[str, np.ndarray]],
+    n_frames: int,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Legacy helper: stack ``STANDARD_NODE_NAMES`` only."""
+    return _stack_pose_nodes(processed_traces, n_frames, STANDARD_NODE_NAMES)
 
 
 def _stack_blob_nodes(

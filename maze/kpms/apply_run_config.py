@@ -16,7 +16,7 @@ class KpmsApplyRunConfig:
     project_dir: Path
     model_name: str
     manifest_csv: Path
-    pose_stream: PoseStream = "anatomical"
+    pose_stream: PoseStream = "pose"
     results_path: Optional[Path] = None
     animal_ids: Optional[tuple[str, ...]] = None
     sessions: Optional[tuple[str, ...]] = None

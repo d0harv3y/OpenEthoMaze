@@ -563,10 +563,10 @@ def parse_args() -> argparse.Namespace:
         "--pose-stream",
         type=str,
         choices=POSE_STREAM_CHOICES,
-        default="anatomical",
+        default="pose",
         help=(
-            "Pose stream for preprocessing (must match the fitted checkpoint stream): "
-            "anatomical, blob, or fused. Resolves project dir to <project-dir>/<stream>/."
+            "Pose product only (default: pose). Legacy 'anatomical' alias accepted. "
+            "Resolves project dir to <project-dir>/pose/."
         ),
     )
     return p.parse_args()
