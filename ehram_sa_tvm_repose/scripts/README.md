@@ -9,7 +9,8 @@ Pilot / handoff helpers. Prefer paths relative to the OEM repo root. Weights:
 |--------|-----|------|
 | `mask_ehram_video.py` | OEM `uv` | Optional hub+arms mask → mp4 |
 | `export_sleap_bboxes.py` | OEM `uv` | SLEAP → fixed-n `bboxes.npz` (rat default **130**; rat fallback when `.slp` exists) |
-| `smoke_sleap_bbox_pose.py` | **DLC** venv | Pose-only SA-TVM with `bboxes.npz` + ladder-D checkpoint |
+| `smoke_sleap_bbox_pose.py` | **DLC** venv | Pose-only SA-TVM with `bboxes.npz` + ladder-D checkpoint (one video) |
+| `batch_sleap_bbox_pose.py` | OEM then DLC | Discover video/`.slp` pairs → boxes (`--step boxes`) then ladder-D pose (`--step pose`) |
 
 Detector train/export (YOLO or FRCNN) lands after spike 04 — until then SLEAP-130 (or future detector → same `bboxes.npz` contract).
 
@@ -45,4 +46,12 @@ cd ..\DeepLabCut
   --fine-tune-pose ..\OpenEthoMaze\inputs\models\sa_tvm_ladder_d\snapshot-best-050.pt
 ```
 
-H5 land into `tracking/pose` + Analyze + kpMS: OEM pipeline (contracts 05–06; tickets 08–09).
+**Batch** (see runbook §5b):
+
+```powershell
+uv run python ehram_sa_tvm_repose/scripts/batch_sleap_bbox_pose.py `
+  --data-dir <DATA> --out ehram_sa_tvm_repose/out/batch_pose --step boxes
+# then DLC python ... --step pose --batch-size 8 --no-labeled
+```
+
+H5 land into `tracking/pose` + Analyze + kpMS: OEM pipeline (contracts 05–06; tickets 08–09) — deferred for pose-only campaign.

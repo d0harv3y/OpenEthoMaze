@@ -34,8 +34,8 @@ SA-TVM pose → land `tracking/pose` in dated `ehram_results_sa_tvm_<YYYYMMDD>.h
 
 ## 3. Other machine — install
 
-1. `git pull` OEM → `uv sync --extra lab`.
-2. Sister folder: **stock** DeepLabCut from upstream remote; create/use its `.venv` (Torch GPU).
+1. `git pull` OEM → for pose day: `uv sync --extra gui --extra sleap --extra kpms` (avoid `--extra lab` / `local-service` unless you need GGUF — that pulls `llama-cpp-python` and needs MSVC).
+2. Sister DeepLabCut: `uv sync` with the **CUDA Torch** `tool.uv.sources` pin (PyPI default is CPU). Confirm `torch.cuda.is_available()`.
 3. Copy `maze/pipeline/paths_local.example.py` → `paths_local.py`; set **this machine’s** `DATA_DIR` / output H5 name.
 4. Confirm weights: copy `snapshot-best-050.pt` from the lab/school `inputs/models/` share into `inputs/models/sa_tvm_ladder_d/` (see `inputs/models/README.md`).
 5. Hardware note: ~128 GB RAM, 24 GB VRAM, ≤32 workers — GPU for Torch; **CPU kpMS** with high parallelism. WSL GPU kpMS is out of scope.
@@ -79,6 +79,38 @@ cd ..\DeepLabCut
 Default `--fine-tune-pose` already points at `inputs/models/sa_tvm_ladder_d/` when the script lives in this repo.
 
 **Pass bar (rats):** spot-chain @0.5 roughly matching ladder D (~≥0.95 on known Test1-class clips). Overlays under `--dest`.
+
+## 5b. Batch pose (whole dataset, SLEAP-130)
+
+Script: [`scripts/batch_sleap_bbox_pose.py`](../scripts/batch_sleap_bbox_pose.py). Discovers `*.h5.slp` / `*.slp` under `--data-dir`, pairs each with a sibling `.mp4`, writes `ehram_sa_tvm_repose/out/batch_pose/<stem>/`. Skips stems that already have `bboxes.npz` / `finetune/*.h5` unless `--force`.
+
+```powershell
+# --- 1) Boxes (OEM) ---
+cd E:\OpenEthoMaze
+uv run python ehram_sa_tvm_repose/scripts/batch_sleap_bbox_pose.py `
+  --data-dir <DATA> `
+  --out ehram_sa_tvm_repose/out/batch_pose `
+  --step boxes `
+  --fixed-side 130
+
+# Optional smoke of discovery only:
+#   ... --dry-run --limit 3
+
+# --- 2) Pose (DLC GPU env) ---
+cd E:\DeepLabCut
+.\.venv\Scripts\python.exe `
+  E:\OpenEthoMaze\ehram_sa_tvm_repose\scripts\batch_sleap_bbox_pose.py `
+  --data-dir <DATA> `
+  --out E:\OpenEthoMaze\ehram_sa_tvm_repose\out\batch_pose `
+  --step pose `
+  --batch-size 8 `
+  --no-labeled `
+  --fine-tune-pose E:\OpenEthoMaze\inputs\models\sa_tvm_ladder_d\snapshot-best-050.pt
+```
+
+Per-stem layout: `bboxes.npz`, `bboxes.json`, `finetune/*.h5` (+ labeled mp4 if you omit `--no-labeled`). Summary JSON: `batch_summary_boxes.json` / `batch_summary_pose.json` under `--out`.
+
+Videos **without** `.slp` are skipped (detector path later). Batch land into dated `tracking/pose` H5 is still ticket 08 / separate — this campaign stops at pose H5s + QC.
 
 ## 6. This machine — evidence (historical)
 

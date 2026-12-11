@@ -25,20 +25,20 @@ A **cleaned OEM analysis path** plus **`ehram_sa_tvm_repose` handoff scripts** s
 
 **Before leave / on other machine**
 
-- [ ] `git pull` OEM; `uv sync --extra lab`
+- [ ] `git pull` OEM; `uv sync --extra gui --extra sleap --extra kpms` (not full `lab` unless MSVC + GGUF needed)
 - [ ] Sister **stock** DeepLabCut + Torch GPU `.venv`
 - [ ] `paths_local.py` from example — local `DATA_DIR` / dated `OUTPUT_H5` name (`ehram_results_sa_tvm_<YYYYMMDD>.h5`); never archival `ehram_results.h5`
 - [ ] Copy `snapshot-best-050.pt` from lab/school `inputs/models/` share into `inputs/models/sa_tvm_ladder_d/` (+ yaml/README already in git)
 - [ ] Stage rat videos (+ `.slp` where SLEAP-130 is the box source)
 - [ ] Inventory: which stems have `.slp` vs need detector later
 
-**Per video (rats, fixed-130)**
+**Batch (rats with `.slp`, fixed-130)** — runbook §5b / `batch_sleap_bbox_pose.py`
 
-- [ ] Optional: `mask_ehram_video.py` (hub+arms; holes lit default)
-- [ ] Boxes: `export_sleap_bboxes.py --mode fixed --fixed-side 130` → `bboxes.npz`
-- [ ] Pose (DLC env): `smoke_sleap_bbox_pose.py --mode finetune` → DLC H5 + overlays under `out/` (gitignored)
-- [ ] Land: `tracking/pose`, `pose_source=superanimal_topviewmouse` into dated results H5 (`smoke_land_analyze_test1.py` is the Test1 pattern; batch land if/when scripted — **skip Analyze** for this day)
-- [ ] QC: spot-chain `head_midpoint` score≥0.5 fraction (~≥0.95 Test1-class); skim overlays
+- [ ] Optional: `mask_ehram_video.py` per clip (or point batch at masked mp4s)
+- [ ] OEM: `batch_sleap_bbox_pose.py --step boxes --data-dir <DATA>`
+- [ ] DLC: same script `--step pose --batch-size 8 --no-labeled`
+- [ ] QC: spot-chain on a few stems; skim `batch_summary_*.json`
+- [ ] Land into dated `tracking/pose` H5 later (smoke_land is Test1-only; **skip Analyze** today)
 
 **Stop when**
 
