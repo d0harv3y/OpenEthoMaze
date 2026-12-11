@@ -1,11 +1,12 @@
 """Batch SLEAP-130 boxes → ladder-D SA-TVM pose (whole dataset).
 
-Discovers ``*.h5.slp`` / ``*.slp`` under ``--data-dir``, pairs each with a
-sibling ``.mp4``, and writes per-stem folders under ``--out``::
+Discovers ``*.slp`` under ``--data-dir``, strips ``.h5`` / ``.predictions`` to
+match a sibling ``.mp4``, prefers ``*.h5.slp`` over ``*.predictions.slp``, and
+writes under ``--out`` mirroring the relative folder tree::
 
-    <out>/<stem>/bboxes.npz
-    <out>/<stem>/bboxes.json
-    <out>/<stem>/finetune/*.h5
+    <out>/<rel-parent>/<stem>/bboxes.npz
+    <out>/<rel-parent>/<stem>/bboxes.json
+    <out>/<rel-parent>/<stem>/finetune/*.h5
 
 Two environments (same script, different ``--step``):
 
@@ -63,13 +64,35 @@ class Pair:
 
 
 def stem_from_slp(path: Path) -> str:
+    """Map SLEAP filename → video basename stem.
+
+    EHRAM layouts use either ``Test 1.h5.slp`` or legacy ``Test 1.predictions.slp``
+    beside ``Test 1.mp4``. Strip those suffixes so we look for the right mp4.
+    """
     name = path.name
     lower = name.lower()
     if lower.endswith(".h5.slp"):
-        return name[: -len(".h5.slp")]
-    if lower.endswith(".slp"):
-        return name[: -len(".slp")]
-    return path.stem
+        name = name[: -len(".h5.slp")]
+    elif lower.endswith(".slp"):
+        name = name[: -len(".slp")]
+    else:
+        name = path.stem
+    lower = name.lower()
+    if lower.endswith(".predictions"):
+        name = name[: -len(".predictions")]
+    elif lower.endswith("_predictions"):
+        name = name[: -len("_predictions")]
+    return name
+
+
+def slp_priority(path: Path) -> int:
+    """Lower is better: prefer ``.h5.slp`` over ``.predictions.slp``."""
+    lower = path.name.lower()
+    if lower.endswith(".h5.slp"):
+        return 0
+    if ".predictions." in lower or lower.endswith(".predictions.slp"):
+        return 2
+    return 1
 
 
 def find_video(directory: Path, stem: str) -> Path | None:
@@ -86,6 +109,19 @@ def find_video(directory: Path, stem: str) -> Path | None:
     return matches[0] if matches else None
 
 
+def dest_for_pair(data_dir: Path, out_dir: Path, video: Path, stem: str) -> Path:
+    """Unique out path: mirror relative parent under data-dir + stem.
+
+    Avoids Cohort 1 ``Test 14`` colliding with another folder's ``Test 14``.
+    """
+    try:
+        rel_parent = video.parent.resolve().relative_to(data_dir.resolve())
+    except ValueError:
+        rel_parent = Path(_safe_path_part(video.parent.name))
+    parts = [_safe_path_part(p) for p in rel_parent.parts if p not in (".", "")]
+    return out_dir.joinpath(*parts, _safe_path_part(stem))
+
+
 def discover_pairs(
     data_dir: Path,
     out_dir: Path,
@@ -96,49 +132,55 @@ def discover_pairs(
     if not data_dir.is_dir():
         raise FileNotFoundError(f"data-dir not found: {data_dir}")
     pattern_iter = data_dir.rglob if recursive else data_dir.glob
-    slps = sorted(
-        {
-            *pattern_iter("*.h5.slp"),
-            *pattern_iter("*.slp"),
-        }
-    )
-    # rglob("*.slp") also matches *.h5.slp on some platforms; dedupe by resolve.
-    slps = sorted({p.resolve() for p in slps if p.is_file()}, key=lambda p: str(p).lower())
+    # ``*.slp`` also matches ``*.h5.slp``; dedupe by path.
+    slps = sorted({p.resolve() for p in pattern_iter("*.slp") if p.is_file()}, key=str)
+
+    # Group by (directory, video stem); keep highest-priority SLEAP file only.
+    best: dict[tuple[Path, str], Path] = {}
+    for slp in slps:
+        stem = stem_from_slp(slp)
+        key = (slp.parent.resolve(), stem.casefold())
+        prev = best.get(key)
+        if prev is None or slp_priority(slp) < slp_priority(prev):
+            best[key] = slp
+
     pairs: list[Pair] = []
     skipped: list[str] = []
-    for slp in slps:
-        # Skip bare *.slp that is the same inode as an *.h5.slp companion naming —
-        # already handled by set. Prefer paths ending in .h5.slp when both exist
-        # for the same stem in the same dir.
+    for (_dir, _stem_key), slp in sorted(best.items(), key=lambda kv: str(kv[1]).lower()):
         stem = stem_from_slp(slp)
         video = find_video(slp.parent, stem)
         if video is None:
-            skipped.append(f"{stem}: no mp4 next to {slp}")
+            skipped.append(f"{stem}: no mp4 next to {slp.name} ({slp.parent})")
             continue
-        dest = out_dir / _safe_stem(stem)
+        dest = dest_for_pair(data_dir, out_dir, video, stem)
         pairs.append(Pair(stem=stem, video=video.resolve(), slp=slp, dest=dest))
+
     if skipped:
         print(f"discover: skipped {len(skipped)} slp(s) without video", flush=True)
         for line in skipped[:20]:
             print(f"  {line}", flush=True)
         if len(skipped) > 20:
             print(f"  ... +{len(skipped) - 20} more", flush=True)
-    # Drop duplicate stems (keep first)
+
+    # Dest-key collisions (should be rare after relative mirroring).
     seen: set[str] = set()
     unique: list[Pair] = []
     for pair in pairs:
-        key = pair.dest.name.casefold()
+        key = str(pair.dest).casefold()
         if key in seen:
-            print(f"discover: duplicate stem {pair.stem!r} -> keep first", flush=True)
+            print(
+                f"discover: duplicate dest {pair.dest} ({pair.stem!r}) -> keep first",
+                flush=True,
+            )
             continue
         seen.add(key)
         unique.append(pair)
     return unique
 
 
-def _safe_stem(stem: str) -> str:
+def _safe_path_part(part: str) -> str:
     bad = '<>:"/\\|?*'
-    out = "".join("_" if c in bad else c for c in stem.strip())
+    out = "".join("_" if c in bad else c for c in part.strip())
     return out or "unnamed"
 
 

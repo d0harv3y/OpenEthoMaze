@@ -82,7 +82,7 @@ Default `--fine-tune-pose` already points at `inputs/models/sa_tvm_ladder_d/` wh
 
 ## 5b. Batch pose (whole dataset, SLEAP-130)
 
-Script: [`scripts/batch_sleap_bbox_pose.py`](../scripts/batch_sleap_bbox_pose.py). Discovers `*.h5.slp` / `*.slp` under `--data-dir`, pairs each with a sibling `.mp4`, writes `ehram_sa_tvm_repose/out/batch_pose/<stem>/`. Skips stems that already have `bboxes.npz` / `finetune/*.h5` unless `--force`.
+Script: [`scripts/batch_sleap_bbox_pose.py`](../scripts/batch_sleap_bbox_pose.py). Discovers `*.slp` under `--data-dir`, strips `.h5` / `.predictions` to match sibling `.mp4`, prefers `*.h5.slp` over `*.predictions.slp`, mirrors relative folder under `--out` (so Cohort 1/2 `Test N` do not collide). Skips dests that already have `bboxes.npz` / `finetune/*.h5` unless `--force`.
 
 ```powershell
 # --- 1) Boxes (OEM) ---
