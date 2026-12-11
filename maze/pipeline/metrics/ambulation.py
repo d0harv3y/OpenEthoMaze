@@ -58,6 +58,7 @@ def calculate_ambulation_metrics(
     inter_bout_interval_frames: Optional[int] = MOVEMENT_INTER_BOUT_INTERVAL_FRAMES,
     min_bout_duration_s: float = MIN_MOVEMENT_BOUT_DURATION_S,
     inter_bout_interval_s: float = MOVEMENT_INTER_BOUT_INTERVAL_S,
+    dt_s: Optional[np.ndarray] = None,
 ) -> AmbulationMetrics:
     """
     Calculate ambulation metrics from XY position data.
@@ -76,6 +77,9 @@ def calculate_ambulation_metrics(
         inter_bout_interval_frames: Merge gap in frames (canonical)
         min_bout_duration_s: Minimum movement bout duration
         inter_bout_interval_s: Merge bouts closer than this interval
+        dt_s: Optional per-step durations (len ``n_frames-1``). When set, speed is
+            ``distance/dt`` and bout/moving times use ``sum(dt)`` instead of
+            ``frames/fps`` (EHRAM duplicate-frame collapse).
 
     Returns:
         AmbulationMetrics object
@@ -102,6 +106,8 @@ def calculate_ambulation_metrics(
     # Convert to meters
     distances_m = distances_px / px_per_m
 
+    step_dt = _resolve_step_dt_s(n_steps=len(distances_m), fps=fps, dt_s=dt_s)
+
     # Calculate movement bouts with hysteresis
     bouts, is_moving = _detect_movement_bouts(
         distances_m=distances_m,
@@ -116,6 +122,7 @@ def calculate_ambulation_metrics(
         inter_bout_interval_s=inter_bout_interval_s,
         min_bout_duration_frames=min_bout_duration_frames,
         inter_bout_interval_frames=inter_bout_interval_frames,
+        dt_s=step_dt,
     )
 
     # Calculate total distance (only during movement)
@@ -127,8 +134,10 @@ def calculate_ambulation_metrics(
 
     total_distance_m = float(np.sum(distances_m[moving_mask]))
 
-    # Calculate speed metrics
-    speeds_mps = distances_m * fps  # Convert per-frame to per-second
+    # Speed: distance / Δt (uniform fps ⇒ distance * fps).
+    speeds_mps = np.zeros_like(distances_m)
+    positive_dt = step_dt > 0.0
+    speeds_mps[positive_dt] = distances_m[positive_dt] / step_dt[positive_dt]
 
     if np.any(moving_mask):
         mean_speed_mps = float(np.mean(speeds_mps[moving_mask]))
@@ -137,9 +146,14 @@ def calculate_ambulation_metrics(
         mean_speed_mps = 0.0
         max_speed_mps = 0.0
 
-    # Calculate time moving/immobile
-    time_moving_s = float(np.sum(is_moving)) / fps
-    time_immobile_s = float(np.sum(~is_moving)) / fps
+    if dt_s is None:
+        # Legacy: count frames at uniform fps (unchanged VAST / circular semantics).
+        time_moving_s = float(np.sum(is_moving)) / fps
+        time_immobile_s = float(np.sum(~is_moving)) / fps
+    else:
+        # Irregular Δt: charge each step to the bout transition mask.
+        time_moving_s = float(np.sum(step_dt[moving_mask])) if len(step_dt) else 0.0
+        time_immobile_s = float(np.sum(step_dt[~moving_mask])) if len(step_dt) else 0.0
 
     return AmbulationMetrics(
         total_distance_m=total_distance_m,
@@ -150,6 +164,23 @@ def calculate_ambulation_metrics(
         n_movement_bouts=len(bouts),
         movement_bouts=bouts,
     )
+
+
+def _resolve_step_dt_s(
+    *,
+    n_steps: int,
+    fps: float,
+    dt_s: Optional[np.ndarray],
+) -> np.ndarray:
+    """Uniform ``1/fps`` steps, or validated caller-supplied ``dt_s``."""
+    if dt_s is None:
+        return np.full(n_steps, 1.0 / float(fps), dtype=np.float64)
+    step_dt = np.asarray(dt_s, dtype=np.float64).reshape(-1)
+    if step_dt.shape[0] != n_steps:
+        raise ValueError(f"dt_s length {step_dt.shape[0]} != n_steps {n_steps}")
+    if np.any(~np.isfinite(step_dt)) or np.any(step_dt < 0.0):
+        raise ValueError("dt_s must be finite and non-negative")
+    return step_dt
 
 
 def _detect_movement_bouts(
@@ -165,6 +196,7 @@ def _detect_movement_bouts(
     inter_bout_interval_s: float,
     min_bout_duration_frames: Optional[int] = None,
     inter_bout_interval_frames: Optional[int] = None,
+    dt_s: Optional[np.ndarray] = None,
 ) -> tuple[list[dict], np.ndarray]:
     """
     Detect movement bouts using hysteresis thresholds.
@@ -180,6 +212,7 @@ def _detect_movement_bouts(
         exit_debounce_frames: Consecutive below-threshold frames needed for exit
         min_bout_duration_s: Minimum bout duration
         inter_bout_interval_s: Merge bouts closer than this
+        dt_s: Optional per-step durations (same length as ``distances_m``)
 
     Returns:
         Tuple of (list of bout dicts, per-frame is_moving boolean array)
@@ -189,6 +222,8 @@ def _detect_movement_bouts(
 
     if n_transitions == 0:
         return [], np.zeros(n_frames, dtype=bool)
+
+    step_dt = _resolve_step_dt_s(n_steps=n_transitions, fps=fps, dt_s=dt_s)
 
     distances_for_state = _median_filter_1d(
         distances_m,
@@ -287,12 +322,16 @@ def _detect_movement_bouts(
     bouts = []
     for start, end in filtered_bouts:
         bout_distances = distances_m[start:end]
+        bout_dt = step_dt[start:end]
         bout_duration_frames = end - start
-        bout_duration_s = bout_duration_frames / fps
+        bout_duration_s = float(np.sum(bout_dt))
 
         total_distance = float(np.sum(bout_distances))
-        mean_speed = float(np.mean(bout_distances) * fps) if len(bout_distances) > 0 else 0.0
-        max_speed = float(np.max(bout_distances) * fps) if len(bout_distances) > 0 else 0.0
+        bout_speeds = np.zeros_like(bout_distances)
+        pos = bout_dt > 0.0
+        bout_speeds[pos] = bout_distances[pos] / bout_dt[pos]
+        mean_speed = float(np.mean(bout_speeds)) if len(bout_speeds) > 0 else 0.0
+        max_speed = float(np.max(bout_speeds)) if len(bout_speeds) > 0 else 0.0
 
         bouts.append(
             {
