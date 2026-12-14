@@ -84,6 +84,8 @@ Default `--fine-tune-pose` already points at `inputs/models/sa_tvm_ladder_d/` wh
 
 Script: [`scripts/batch_sleap_bbox_pose.py`](../scripts/batch_sleap_bbox_pose.py). Discovers `*.slp` under `--data-dir`, strips `.h5` / `.predictions` to match sibling `.mp4`, prefers `*.h5.slp` over `*.predictions.slp`, mirrors relative folder under `--out` (so Cohort 1/2 `Test N` do not collide). Skips dests that already have `bboxes.npz` / `finetune/*.h5` unless `--force`.
 
+**Quiet bar:** terminal shows a rich Progress bar; detail → `<out>/batch.log`. Optional `--workers N` for boxes (CPU); pose stays serial. `--fail-fast` stops on first error. Needs `rich` (`uv sync --extra dev`, or `uv add rich` / DLC: add `rich` then sync).
+
 ```powershell
 # --- 1) Boxes (OEM) ---
 cd E:\OpenEthoMaze
@@ -91,12 +93,13 @@ uv run python ehram_sa_tvm_repose/scripts/batch_sleap_bbox_pose.py `
   --data-dir <DATA> `
   --out ehram_sa_tvm_repose/out/batch_pose `
   --step boxes `
-  --fixed-side 130
+  --fixed-side 130 `
+  --workers 4
 
 # Optional smoke of discovery only:
 #   ... --dry-run --limit 3
 
-# --- 2) Pose (DLC GPU env) ---
+# --- 2) Pose (DLC GPU env; serial) ---
 cd E:\DeepLabCut
 .\.venv\Scripts\python.exe `
   E:\OpenEthoMaze\ehram_sa_tvm_repose\scripts\batch_sleap_bbox_pose.py `
@@ -108,7 +111,9 @@ cd E:\DeepLabCut
   --fine-tune-pose E:\OpenEthoMaze\inputs\models\sa_tvm_ladder_d\snapshot-best-050.pt
 ```
 
-Per-stem layout: `bboxes.npz`, `bboxes.json`, `finetune/*.h5` (+ labeled mp4 if you omit `--no-labeled`). Summary JSON: `batch_summary_boxes.json` / `batch_summary_pose.json` under `--out`.
+Per-stem layout: `bboxes.npz`, `bboxes.json`, `finetune/*.h5` (+ labeled mp4 if you omit `--no-labeled`). Summary JSON: `batch_summary_boxes.json` / `batch_summary_pose.json` under `--out`. Verbose: `batch.log`.
+
+**Retry subset:** `--stems-file path.txt` (one stem per line). Example Cohort 2 Training gaps: `ehram_sa_tvm_repose/out/batch_pose_retry_cohort2_training.txt` (85 stems).
 
 Videos **without** `.slp` are skipped (detector path later). Batch land into dated `tracking/pose` H5 is still ticket 08 / separate — this campaign stops at pose H5s + QC.
 
