@@ -17,6 +17,7 @@ docs/deliverables/
 # Package-local analysis / model run artifacts (preds, metrics, ethograms).
 # Do not ignore docs/vaults/**/runs/ — those are Obsidian Run notes.
 of_rear_classifier/runs/
+/runs/
 
 # Python bytecode / extensions
 __pycache__/

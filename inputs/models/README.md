@@ -23,7 +23,8 @@ Acronyms: **OEM** = OpenEthoMaze; **SA-TVM** = SuperAnimal–TopViewMouse;
 |--------|------|--------|-----|
 | `combo_mazes_1/`, `forKesnerDemo/`, `old model/` | SLEAP maze pose (legacy) | Prior lab training | Acquisition / legacy SLEAP paths |
 | [`sa_tvm_ladder_d/`](sa_tvm_ladder_d/) | SA-TVM **27** pose (ladder D) | Memory-replay + fixed-130 SLEAP boxes; shuffle 3 `snapshot-best-050.pt` (2026-12-09) | Pose-only infer after boxes; rat crop **130×130** — **`.pt` from lab share** |
-| `detector_<winner>/` | *(pending)* spike-winning detector | Ticket 04 FRCNN FT vs YOLO | No-SLEAP box source; then fixed n×n → ladder-D pose |
+| [`kesner_mouse_yolov8n/`](kesner_mouse_yolov8n/) | YOLO (`yolov8n`) mouse box detector | Human-labeled Kesner-lab 1440×1080 EHRAM mouse frames (`best.pt`, ~5.95 MB, 2026-12-15) | Natural mouse boxes → stock zero-shot SA-TVM pose (`run_full_stack.ps1`) — **`.pt` from lab share** |
+| `detector_<winner>/` | *(pending)* rat spike-winning detector | Ticket 04 FRCNN FT vs YOLO | No-SLEAP rat box source; then fixed n×n → ladder-D pose |
 
 Other-machine SOP: [`.scratch/ehram-sa-batch-pipe/issues/06-other-machine-whole-stack-sop.md`](../../.scratch/ehram-sa-batch-pipe/issues/06-other-machine-whole-stack-sop.md).  
 Runbook: [`ehram_sa_tvm_repose/docs/SA-TVM-repose-runbook.md`](../../ehram_sa_tvm_repose/docs/SA-TVM-repose-runbook.md).

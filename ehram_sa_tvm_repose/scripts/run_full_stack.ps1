@@ -73,7 +73,7 @@ if (-not $DlcPython) {
     $DlcPython = Join-Path (Split-Path $OemRoot -Parent) "DeepLabCut\.venv\Scripts\python.exe"
 }
 if (-not $YoloWeights) {
-    $YoloWeights = Join-Path $OemRoot "ehram_sa_tvm_repose\out\detector_train\kesner_mouse_yolov8n\weights\best.pt"
+    $YoloWeights = Join-Path $OemRoot "inputs\models\kesner_mouse_yolov8n\best.pt"
 }
 if (-not $RatTrialNs) {
     $RatTrialNs = Join-Path $OemRoot "inputs\trial_ns.csv"
