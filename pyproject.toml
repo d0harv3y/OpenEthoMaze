@@ -39,10 +39,14 @@ sleap = [
     "torch==2.10.0; sys_platform != 'win32' and sys_platform != 'linux'",
     "torchvision==0.25.0; sys_platform != 'win32' and sys_platform != 'linux'",
 ]
+# Detector / Ultralytics only — no llama-cpp-python (needs MSVC on Windows).
+yolo = [
+    "ultralytics",
+]
 local-service = [
     "waitress",
     "llama-cpp-python",
-    "ultralytics",
+    "maze[yolo]",
 ]
 dev = [
     "pytest",
@@ -96,6 +100,7 @@ maze-average-block-dwell-plots = "maze.cli.average_block_dwell_plots:main"
 maze-sleap-nn-batch-inference = "maze.cli.sleap_nn_batch_inference:main"
 maze-kpms-fit = "maze.kpms.fit:main"
 maze-kpms-apply = "maze.kpms.apply:main"
+maze-sturman-bouts = "maze.cli.sturman_bouts:main"
 maze-compile-bout-features = "maze.cli.compile_bout_features:main"
 maze-cluster-bouts-hdbscan = "maze.cli.cluster_bouts_hdbscan:main"
 maze-fit-bout-arhmm = "maze.cli.fit_bout_arhmm:main"

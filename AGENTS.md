@@ -10,6 +10,7 @@ From repo root. Do not `pip install` ad hoc — declare extras in `pyproject.tom
 |------|---------|
 | Lean core (HDF5, pipeline, CLI) | `uv sync` |
 | Lab workstation (GUI + SLEAP + kpMS) | `uv sync --extra gui --extra sleap --extra kpms` |
+| YOLO detector only (no llama.cpp) | `uv sync --extra yolo` |
 | Local ORM HTTP service | `uv sync --extra local-service` |
 | Development / CI | `uv sync --extra dev` |
 | Everything | `uv sync --extra lab` (meta: gui, sleap, local-service, kpms, dev) |

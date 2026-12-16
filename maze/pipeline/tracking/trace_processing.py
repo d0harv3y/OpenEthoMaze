@@ -17,7 +17,6 @@ from typing import Optional
 
 import numpy as np
 
-from ...core.anatomy import STANDARD_NODE_NAMES
 from ..defaults import (
     IN_RANGE_POINT_NAME,
     TRACE_INTERPOLATE_NANS,
@@ -251,12 +250,16 @@ def filter_frames_no_animal(
     if n_frames == 0:
         return np.array([], dtype=bool)
 
-    # Count confident nodes per frame; optionally compute mean confidence per frame
-    # Include STANDARD_NODE_NAMES and in-range (controller/legacy fallback) when present
+    # Count confident nodes per frame; optionally compute mean confidence per frame.
+    # Legacy SLEAP traces use STANDARD_NODE_NAMES; non-SLEAP multi-keypoint schemas
+    # (e.g. SuperAnimal TopViewMouse 27 nodes) have node names outside STANDARD_NODE_NAMES,
+    # so include all anatomical nodes present in `traces` alongside IN_RANGE fallback.
     confident_nodes_per_frame = np.zeros(n_frames, dtype=int)
     sum_score_per_frame = np.zeros(n_frames, dtype=float)
     n_nodes_with_score = np.zeros(n_frames, dtype=int)
-    nodes_to_count = list(STANDARD_NODE_NAMES)
+    helper_names = {IN_RANGE_POINT_NAME, "centroid", "spot_hybrid"}
+    anatomical_nodes = [n for n in traces if n not in helper_names]
+    nodes_to_count = list(anatomical_nodes)
     if IN_RANGE_POINT_NAME in traces:
         nodes_to_count = nodes_to_count + [IN_RANGE_POINT_NAME]
 
@@ -278,19 +281,15 @@ def filter_frames_no_animal(
         else:
             confident_nodes_per_frame[visible] += 1
 
-    # When only in-range (no standard nodes) is present, require at least 1 confident node
+    # When only in-range (no anatomical nodes) is present, require at least 1 confident node
     effective_min = min_confident_nodes
-    if IN_RANGE_POINT_NAME in traces and not any(n in traces for n in STANDARD_NODE_NAMES):
+    if IN_RANGE_POINT_NAME in traces and not anatomical_nodes:
         effective_min = 1
     # Criterion 1: Frames with enough confident nodes
     frames_with_enough_nodes = confident_nodes_per_frame >= effective_min
 
     # Criterion 1b: Optional mean confidence per frame (for noisier / OOD model data)
-    if (
-        min_mean_confidence is not None
-        and min_mean_confidence > 0
-        and np.any(n_nodes_with_score > 0)
-    ):
+    if min_mean_confidence is not None and min_mean_confidence > 0 and np.any(n_nodes_with_score > 0):
         mean_conf = np.where(n_nodes_with_score > 0, sum_score_per_frame / n_nodes_with_score, 0.0)
         frames_with_enough_nodes = frames_with_enough_nodes & (mean_conf >= min_mean_confidence)
 

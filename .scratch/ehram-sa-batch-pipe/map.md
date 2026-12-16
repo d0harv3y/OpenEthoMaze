@@ -59,10 +59,11 @@ Commands: [`ehram_sa_tvm_repose/docs/SA-TVM-repose-runbook.md`](../../ehram_sa_t
 - [OEM analyze + dated H5](issues/08-oem-analyze-and-new-h5.md): `paths_local.OUTPUT_H5` → `ehram_results_sa_tvm_<YYYYMMDD>.h5`; never archival; land `tracking/pose` then Analyze pose-first; **rats-only** first campaign; impl seam = research 03 A–B (kpMS = 09).
 - [kpMS pose-only on new H5](issues/09-kpms-pose-only-on-new-h5.md): single `pose/` product; one seed/param combo; upstream-ish hyps (nlags=3, conf=0.5, PCA latent, κ-scan); 27 SA-TVM nodes, heading nose→tail_base; fit from pose-filled dated H5 (Analyze not hard gate).
 - [kpMS duplicate-frame collapse](issues/10-kpms-duplicate-frame-collapse.md): decision = collapse at preprocess; **impl deferred** until full-dataset pose exists for outcome comparison.
+- [KesnerLab mouse YOLO boxes](issues/11-kesner-mouse-yolo-boxes.md): 156 mp4 (skip `bork/`); YOLO script chain landed; label→train→batch next; mouse **N** still measured during spike.
 
 ## Not yet specified
 
-- Exact mouse stem picks + measured mouse fixed-side **N** during the spike run
+- Measured mouse fixed-side **N** after first YOLO boxes (prior ≈290 @ 1440×1080)
 - Mouse `animal_id` / discovery roots for a **later** dated H5 (deferred from 08)
 - When to schedule Analyze + kpMS after pose batch lands
 - Ticket 10 impl timing (after pose corpus + timing A/B)

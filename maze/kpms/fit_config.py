@@ -49,6 +49,8 @@ class KpmsFitRunConfig:
     force_new: bool = False
     #: float32 + ``jax_enable_x64=False`` (lower GPU memory; less numerically stable).
     use_float32: bool = False
+    #: Optional ordered subset of bodyparts to pass to kpMS fit (default: all H5 nodes).
+    use_bodyparts: tuple[str, ...] | None = None
     fit: FitConfig = field(default_factory=FitConfig)
 
 

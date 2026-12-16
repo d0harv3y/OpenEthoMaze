@@ -11,8 +11,13 @@ Pilot / handoff helpers. Prefer paths relative to the OEM repo root. Weights:
 | `export_sleap_bboxes.py` | OEM `uv` | SLEAP → fixed-n `bboxes.npz` (rat default **130**; rat fallback when `.slp` exists) |
 | `smoke_sleap_bbox_pose.py` | **DLC** venv | Pose-only SA-TVM with `bboxes.npz` + ladder-D checkpoint (one video) |
 | `batch_sleap_bbox_pose.py` | OEM then DLC | Discover video/`.slp` pairs → boxes (`--step boxes`) then ladder-D pose (`--step pose`) |
+| `select_detector_label_frames.py` → `label_yolo_boxes.py` → `build_yolo_dataset.py` → `train_yolo_detector.py` | OEM + `--extra yolo` | Mouse / no-SLEAP **YOLO** box spike |
+| `export_yolo_bboxes.py` / `batch_yolo_bboxes.py` | OEM + `--extra yolo` | YOLO → natural `bboxes.npz` (default `--box-mode natural`, streamed inference) |
+| `batch_bbox_pose.py` | **DLC** venv | Any `bboxes.npz` tree → SA-TVM pose (`--mode stock` for mouse, `--mode finetune` for rat; default `--min-box-side 24`) |
+| `land_and_analyze_ehram.py` | OEM `uv` | Land SA-TVM pose → dated H5 + Analyze (rat) + kpMS manifest CSV (refuses archival `ehram_results.h5`) |
+| `run_full_stack.ps1` | PowerShell (OEM + DLC) | End-to-end workstation orchestrator (YOLO → mouse pose → rat land+Analyze → mouse land → rat/mouse kpMS) |
 
-Detector train/export (YOLO or FRCNN) lands after spike 04 — until then SLEAP-130 (or future detector → same `bboxes.npz` contract).
+Rats with `.slp`: SLEAP-130. Mice / no-SLP: YOLO path above (FRCNN A/B still optional per spike 04).
 
 ## Train / label (this machine; not required to re-run on other machine if weights present)
 

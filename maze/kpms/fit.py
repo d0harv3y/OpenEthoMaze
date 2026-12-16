@@ -10,6 +10,7 @@ import keypoint_moseq as kpms
 import numpy as np
 from jax_moseq.utils.debugging import convert_data_precision
 
+from ..core.anatomy import resolve_bodypart_selection
 from ..pipeline.run_provenance import provenance_envelope, provenance_run, sha256_file
 from .io import ensure_dir, write_json, write_selected_manifest
 from .fit_config import FitConfig, KpmsFitRunConfig, subset_config_from_fit_run
@@ -34,9 +35,7 @@ def _configure_jax_precision(*, use_float32: bool) -> None:
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(
-        description="Fit keypoint-MoSeq model from ORM manifest subset."
-    )
+    parser = argparse.ArgumentParser(description="Fit keypoint-MoSeq model from ORM manifest subset.")
     parser.add_argument("--manifest-csv", type=str, default=None)
     parser.add_argument("--project-dir", type=str, required=True)
     parser.add_argument("--model-name", type=str, default="orm_kpms_fit")
@@ -48,10 +47,7 @@ def parse_args() -> argparse.Namespace:
         "--balance-by",
         type=str,
         default="sex,condition,strain",
-        help=(
-            "Comma-separated TrialManifest fields for stratified subsampling "
-            "(default: sex,condition,cohort). See maze.kpms.manifest_subset.BALANCE_COLUMN_CHOICES."
-        ),
+        help=("Comma-separated TrialManifest fields for stratified subsampling " "(default: sex,condition,cohort). See maze.kpms.manifest_subset.BALANCE_COLUMN_CHOICES."),
     )
     parser.add_argument(
         "--no-enrich-labels",
@@ -61,28 +57,19 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--force-new",
         action="store_true",
-        help=(
-            "Delete an existing checkpoint.h5 for this model before fitting. "
-            "Use when reusing --model-name after changing the manifest or subset."
-        ),
+        help=("Delete an existing checkpoint.h5 for this model before fitting. " "Use when reusing --model-name after changing the manifest or subset."),
     )
     parser.add_argument(
         "--pose-stream",
         type=str,
         choices=POSE_STREAM_CHOICES,
         default="pose",
-        help=(
-            "Pose product only (default: pose). Legacy 'anatomical' is accepted as an "
-            "alias. Project outputs: <project-dir>/pose/<model-name>/."
-        ),
+        help=("Pose product only (default: pose). Legacy 'anatomical' is accepted as an " "alias. Project outputs: <project-dir>/pose/<model-name>/."),
     )
     parser.add_argument(
         "--float32",
         action="store_true",
-        help=(
-            "Use float32 and jax_enable_x64=False (roughly half GPU memory vs default float64). "
-            "Less numerically stable; use for large cohorts on 24GB cards."
-        ),
+        help=("Use float32 and jax_enable_x64=False (roughly half GPU memory vs default float64). " "Less numerically stable; use for large cohorts on 24GB cards."),
     )
     parser.add_argument(
         "--stage1-kappa",
@@ -107,6 +94,34 @@ def parse_args() -> argparse.Namespace:
         type=float,
         default=None,
         help="Keypoint confidence threshold for masking (default: FitConfig 0.5).",
+    )
+    parser.add_argument(
+        "--stage1-iters",
+        type=int,
+        default=None,
+        help="Stage-1 AR-only Gibbs iterations (default: FitConfig 50).",
+    )
+    parser.add_argument(
+        "--stage2-iters",
+        type=int,
+        default=None,
+        help="Stage-2 full-model Gibbs iterations (default: FitConfig 200).",
+    )
+    parser.add_argument(
+        "--latent-dim",
+        type=int,
+        default=None,
+        help="PCA latent dimension (default: FitConfig 10).",
+    )
+    parser.add_argument(
+        "--use-bodyparts",
+        type=str,
+        default=None,
+        help=(
+            "Optional comma-separated ordered subset of bodyparts to fit "
+            "(e.g. nose,left_ear,right_ear,neck,mid_back,mouse_center,mid_backend,tail_base). "
+            "Default: all bodyparts stored in tracking/pose."
+        ),
     )
     return parser.parse_args()
 
@@ -143,10 +158,7 @@ def _prepare_results_path(results_path: Path, *, force_new: bool) -> None:
     if force_new:
         print(f"Removed {results_path} (--force-new).")
     else:
-        print(
-            f"Removed stale {results_path} before extracting fit results "
-            "(prior run left keys that block keypoint_moseq extract_results)."
-        )
+        print(f"Removed stale {results_path} before extracting fit results " "(prior run left keys that block keypoint_moseq extract_results).")
 
 
 def run_kpms_fit(cfg: KpmsFitRunConfig) -> Path:
@@ -190,6 +202,7 @@ def run_kpms_fit(cfg: KpmsFitRunConfig) -> Path:
             subset_cfg=subset_cfg,
             pose_stream=cfg.pose_stream,
             use_float32=cfg.use_float32,
+            use_bodyparts=cfg.use_bodyparts,
             fit_cfg=fit_cfg,
             prov=prov,
         )
@@ -199,6 +212,8 @@ def run_kpms_fit(cfg: KpmsFitRunConfig) -> Path:
 def fit_run_config_from_args(args: argparse.Namespace) -> KpmsFitRunConfig:
     """Map :func:`parse_args` namespace to :class:`KpmsFitRunConfig`."""
     balance_cols = tuple(c.strip() for c in str(args.balance_by).split(",") if c.strip())
+    raw_bp = getattr(args, "use_bodyparts", None)
+    use_bodyparts = resolve_bodypart_selection(raw_bp)
     fit_defaults = FitConfig()
     fit_overrides: dict[str, object] = {"seed": args.random_seed}
     if getattr(args, "stage1_kappa", None) is not None:
@@ -209,6 +224,12 @@ def fit_run_config_from_args(args: argparse.Namespace) -> KpmsFitRunConfig:
         fit_overrides["num_states"] = args.num_states
     if getattr(args, "conf_threshold", None) is not None:
         fit_overrides["conf_threshold"] = args.conf_threshold
+    if getattr(args, "stage1_iters", None) is not None:
+        fit_overrides["stage1_ar_only_iters"] = args.stage1_iters
+    if getattr(args, "stage2_iters", None) is not None:
+        fit_overrides["stage2_full_iters"] = args.stage2_iters
+    if getattr(args, "latent_dim", None) is not None:
+        fit_overrides["latent_dim"] = args.latent_dim
     fit_cfg = FitConfig(**{**asdict(fit_defaults), **fit_overrides})
     return KpmsFitRunConfig(
         project_dir=Path(args.project_dir),
@@ -223,6 +244,7 @@ def fit_run_config_from_args(args: argparse.Namespace) -> KpmsFitRunConfig:
         enrich_from_condition_labels=not args.no_enrich_labels,
         force_new=bool(args.force_new),
         use_float32=bool(args.float32),
+        use_bodyparts=use_bodyparts,
         fit=fit_cfg,
     )
 
@@ -239,6 +261,7 @@ def _run_fit_body(
     subset_cfg: SubsetConfig,
     pose_stream: PoseStream,
     use_float32: bool,
+    use_bodyparts: tuple[str, ...] | None,
     fit_cfg: FitConfig,
     prov: dict,
 ) -> None:
@@ -248,6 +271,7 @@ def _run_fit_body(
         pose_stream=pose_stream,
         db_path=cohort_db,
         conf_threshold=fit_cfg.conf_threshold,
+        use_bodyparts=use_bodyparts,
     )
     manifests = filter_manifests(manifests, subset_cfg)
     manifests = sample_representative_subset(
@@ -266,11 +290,7 @@ def _run_fit_body(
     coordinates, confidences, bodyparts, skipped = build_kpms_inputs(manifests, pre_cfg)
     if not coordinates:
         examples = "; ".join(skipped[:10]) if skipped else "(no skip reasons recorded)"
-        raise RuntimeError(
-            "No usable trajectories after preprocessing. "
-            f"n_manifests={len(manifests)} n_skipped={len(skipped)}. "
-            f"examples: {examples}"
-        )
+        raise RuntimeError("No usable trajectories after preprocessing. " f"n_manifests={len(manifests)} n_skipped={len(skipped)}. " f"examples: {examples}")
 
     data, metadata = kpms.format_data(
         coordinates,

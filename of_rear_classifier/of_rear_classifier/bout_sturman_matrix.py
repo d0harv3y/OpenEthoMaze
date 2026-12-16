@@ -10,45 +10,24 @@ from __future__ import annotations
 
 from collections import Counter
 from pathlib import Path
-from typing import Iterable, Sequence
+from typing import Sequence
 
 import numpy as np
 import pandas as pd
 
-from of_rear_classifier.skeleton import FEATURE_NAMES, N_FEATURES
+from maze.pipeline.metrics.sturman_skeleton import (
+    N_STURMAN_FEATURES as N_FEATURES,
+    STURMAN_CONTINUOUS_FEATURE_NAMES as CONTINUOUS_NAMES,
+    sturman_bout_feature_columns as bout_feature_column_names,
+    summarize_sturman_bout_features as summarize_bout_features,
+)
 
 # Continuous Sturman columns (leave P1/P2 out of bout mean/range).
-CONTINUOUS_NAMES: tuple[str, ...] = FEATURE_NAMES[:20]
 CONTINUOUS_IDX = np.arange(20, dtype=int)
 assert CONTINUOUS_NAMES[-1] == "Ar4"
 assert N_FEATURES == 22
 
 REAR_LABELS = frozenset({"Supported", "Unsupported"})
-
-
-def bout_feature_column_names() -> list[str]:
-    cols: list[str] = []
-    for name in CONTINUOUS_NAMES:
-        cols.append(f"mean_{name}")
-        cols.append(f"range_{name}")
-    return cols
-
-
-def summarize_bout_features(feat_t20: np.ndarray) -> np.ndarray:
-    """``feat_t20`` is ``(n_frames, 20)`` → length-40 vector (mean, range interleaved)."""
-    x = np.asarray(feat_t20, dtype=np.float64)
-    if x.ndim != 2 or x.shape[1] != 20:
-        raise ValueError(f"expected (n, 20), got {x.shape}")
-    if x.shape[0] == 0:
-        return np.full(40, np.nan, dtype=np.float64)
-    means = np.nanmean(x, axis=0)
-    hi = np.nanmax(x, axis=0)
-    lo = np.nanmin(x, axis=0)
-    ranges = hi - lo
-    out = np.empty(40, dtype=np.float64)
-    out[0::2] = means
-    out[1::2] = ranges
-    return out
 
 
 def majority_label(
@@ -160,9 +139,7 @@ def run_hdbscan(
     try:
         import hdbscan
     except ImportError as e:
-        raise ImportError(
-            "hdbscan required. Run: uv sync --extra kpms  (or uv run --with hdbscan …)"
-        ) from e
+        raise ImportError("hdbscan required. Run: uv sync --extra kpms  (or uv run --with hdbscan …)") from e
     clusterer = hdbscan.HDBSCAN(
         min_cluster_size=int(min_cluster_size),
         min_samples=None if min_samples is None else int(min_samples),

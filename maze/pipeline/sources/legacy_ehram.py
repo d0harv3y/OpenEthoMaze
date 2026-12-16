@@ -25,12 +25,17 @@ class LegacyRamSidecarRow:
     parent_directory: str
     file_name: str
     animal_id: str
-    tx: str
+    condition: str
     sex: str
     phase: str
     trial: str
     escape_arm: int
     start_datetime: datetime | None
+
+    @property
+    def tx(self) -> str:
+        """Backward-compatible alias for :attr:`condition`."""
+        return self.condition
 
     @property
     def session_key(self) -> str:
@@ -89,9 +94,9 @@ def load_trial_ns_rows(csv_path: Path | str) -> list[LegacyRamSidecarRow]:
                     parent_directory=str(row.get("parent_directory", "")).strip(),
                     file_name=str(row.get("file_name", "")).strip(),
                     animal_id=str(row.get("id", "")).strip(),
-                    condition=str(row.get("condition", "")).strip(),
+                    condition=str(row.get("condition") or row.get("tx") or "").strip(),
                     sex=str(row.get("sex", "")).strip(),
-                    phase=str(row.get("phase", "")).strip(),
+                    phase=str(row.get("session") or row.get("phase") or "").strip(),
                     trial=str(row.get("trial", "")).strip(),
                     escape_arm=int(str(row.get("escape_arm", "0") or "0").strip()),
                     start_datetime=_parse_start_datetime(row.get("start_datetime", "")),
@@ -149,9 +154,7 @@ def sidecar_row_to_work_item(
             "escape_arm": str(row.escape_arm),
             "condition": row.condition,
             "sex": row.sex,
-            "start_datetime": (
-                row.start_datetime.isoformat() if row.start_datetime is not None else ""
-            ),
+            "start_datetime": (row.start_datetime.isoformat() if row.start_datetime is not None else ""),
         },
     )
 

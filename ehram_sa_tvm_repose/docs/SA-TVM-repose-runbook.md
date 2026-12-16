@@ -126,9 +126,43 @@ Videos **without** `.slp` are skipped (detector path later). Batch land into dat
 
 Train artifacts remain under gitignored `out/ladder_d/`; handoff weight is the copy in `inputs/models/`.
 
-## 7. Mouse plug-in
+## 7. Mouse plug-in (KesnerLab / no SLEAP)
 
-Same factory + spot contract. Boxes: detector (preferred) or interim method. Crop side = mouse profile **N**, not 130. Expect pose FT / labels per spike 04 — do not assume rat ladder-D alone is enough.
+Same factory + spot contract. Crop side = mouse profile **N** (linear prior **~290** @ 1440×1080; measure after first boxes). Do not assume rat ladder-D alone is enough for mouse spot-chain.
+
+**Dataset note:** `EHRAM_KesnerLab_Vids_for_DOH` — 3 mouse cohorts (**524** mp4 @ 1440×1080 / 20 fps; **ignore `bork/`**), metadata in `EHRAM_manifest.csv` (31 mice: `Coh1` A–I [169 mp4], `Coh2` A–I [199 mp4, includes 1 unlabeled extra clip in `Recovery/`], `Coh4` A–M [156 mp4]; nested `Animal <X>/` subdirs in `Coh1` Training 2/3 & all `Coh2`; disk typos `Habtuation` & `Traininig 2`). Do not hardcode that path into `maze/`.
+
+### 7a. YOLO boxes (first path)
+
+Needs `uv sync --extra yolo` (Ultralytics only; avoids `local-service` / llama.cpp MSVC). Scripts under `ehram_sa_tvm_repose/scripts/`.
+
+```powershell
+# 1) Stratified label pack (~3 clips × 4 sessions × 10 frames)
+uv run python ehram_sa_tvm_repose/scripts/select_detector_label_frames.py `
+  --data-dir <KesnerLab root> `
+  --out ehram_sa_tvm_repose/out/detector_labels/kesner_mouse_pack `
+  --clips-per-session 3 --frames-per-clip 10 --species mouse
+
+# 2) Draw one tight animal box per frame (OpenCV)
+uv run python ehram_sa_tvm_repose/scripts/label_yolo_boxes.py `
+  --pack ehram_sa_tvm_repose/out/detector_labels/kesner_mouse_pack
+
+# 3) Train/val YOLO dataset + fine-tune
+uv run --extra yolo python ehram_sa_tvm_repose/scripts/build_yolo_dataset.py `
+  --pack ehram_sa_tvm_repose/out/detector_labels/kesner_mouse_pack
+uv run --extra yolo python ehram_sa_tvm_repose/scripts/train_yolo_detector.py `
+  --data ehram_sa_tvm_repose/out/detector_labels/kesner_mouse_yolo/dataset.yaml
+
+# 4) Full cohort → bboxes.npz (after best.pt exists)
+# Default --box-mode natural = tight YOLO xywh (preferred for mice).
+# --box-mode fixed --fixed-side 290 = rat-style square crop on center.
+uv run --extra yolo python ehram_sa_tvm_repose/scripts/batch_yolo_bboxes.py `
+  --data-dir <KesnerLab root> `
+  --out ehram_sa_tvm_repose/out/batch_pose_kesner_mouse `
+  --weights <run>/weights/best.pt --box-mode natural
+```
+
+Then pose with existing `smoke_sleap_bbox_pose.py` / batch pose consumer pointing at those `bboxes.npz`. FRCNN FT A/B remains optional (spike 04) if YOLO fails mouse spot gates.
 
 ## 8. Out of scope
 

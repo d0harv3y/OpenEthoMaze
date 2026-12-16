@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import argparse
 import gc
+import json
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
@@ -18,6 +19,7 @@ from typing import Any, Mapping, MutableMapping, Optional
 import numpy as np
 import pandas as pd
 
+from ..core.anatomy import resolve_bodypart_selection
 from ..pipeline.io.file_discovery import TrialManifest
 from ..pipeline.run_provenance import provenance_envelope, provenance_run, sha256_file
 from .io import ensure_dir, write_json
@@ -157,9 +159,7 @@ class KpmsApplyConfig:
     min_fragment_frames: int = 4
     parallel_message_passing: bool = False
     reindex_syllables_before_load: bool = True
-    error_estimator: Mapping[str, float] = field(
-        default_factory=lambda: {"slope": -0.5, "intercept": 0.25}
-    )
+    error_estimator: Mapping[str, float] = field(default_factory=lambda: {"slope": -0.5, "intercept": 0.25})
     verbose: bool = True
     overwrite_results: bool = True
     #: Process manifest in chunks to limit GPU memory (``None`` = single batch).
@@ -252,10 +252,7 @@ def apply_kpms_checkpoint_from_manifests(
             manifests = [m for m in manifests if m.kpms_results_dict_key not in done_keys]
             skipped_done = before - len(manifests)
             if cfg.verbose and skipped_done:
-                print(
-                    f"kpMS apply: skipping {skipped_done} manifest row(s) "
-                    f"already present in {results_path.name}"
-                )
+                print(f"kpMS apply: skipping {skipped_done} manifest row(s) " f"already present in {results_path.name}")
             if not manifests:
                 if cfg.verbose:
                     print(f"kpMS apply: nothing left to apply for {model_name}")
@@ -292,10 +289,7 @@ def apply_kpms_checkpoint_from_manifests(
     if cfg.verbose:
         n_chunks = len(chunks)
         if n_chunks > 1:
-            print(
-                f"kpMS apply: {len(manifests)} manifest row(s) in {n_chunks} chunk(s) "
-                f"(apply_chunk_size={cfg.apply_chunk_size})"
-            )
+            print(f"kpMS apply: {len(manifests)} manifest row(s) in {n_chunks} chunk(s) " f"(apply_chunk_size={cfg.apply_chunk_size})")
         else:
             print(f"kpMS apply: {len(manifests)} manifest row(s), single batch")
 
@@ -312,16 +306,10 @@ def apply_kpms_checkpoint_from_manifests(
                 pre_cfg.pose_stream,
             )
         elif list(bodyparts) != bodyparts_list:
-            raise RuntimeError(
-                "Inconsistent bodyparts across apply chunks; check pose_stream and preprocess."
-            )
+            raise RuntimeError("Inconsistent bodyparts across apply chunks; check pose_stream and preprocess.")
 
         if cfg.verbose and len(chunks) > 1:
-            print(
-                f"  chunk {chunk_idx}/{len(chunks)}: "
-                f"{len(chunk)} manifest row(s), "
-                f"{len(coordinates)} recording(s), {len(skipped)} skipped"
-            )
+            print(f"  chunk {chunk_idx}/{len(chunks)}: " f"{len(chunk)} manifest row(s), " f"{len(coordinates)} recording(s), {len(skipped)} skipped")
 
         if not coordinates:
             continue
@@ -359,10 +347,7 @@ def apply_kpms_checkpoint_from_manifests(
         raise RuntimeError("No usable trajectories after preprocessing; nothing to apply.")
 
     if cfg.verbose:
-        print(
-            f"kpMS apply done: {len(all_trial_keys)} recording(s) after preprocess, "
-            f"{len(all_skipped)} skipped"
-        )
+        print(f"kpMS apply done: {len(all_trial_keys)} recording(s) after preprocess, " f"{len(all_skipped)} skipped")
 
     manifest_csv_path = Path(manifest_csv) if manifest_csv else None
     prov_inputs: dict[str, Any] = {
@@ -406,11 +391,29 @@ def _filter_tuple_to_list(ids: Optional[tuple[str, ...]]) -> Optional[list[str]]
     return list(ids) if ids else None
 
 
+def _load_fit_use_bodyparts(project_dir: Path, model_name: str) -> tuple[str, ...] | None:
+    """Read ``use_bodyparts`` saved in ``fit_summary.json`` if the fit used a subset."""
+    summary_path = project_dir / model_name / "fit_summary.json"
+    if not summary_path.is_file():
+        return None
+    try:
+        data = json.loads(summary_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    pre = data.get("preprocess_config") if isinstance(data, dict) else None
+    bps = pre.get("use_bodyparts") if isinstance(pre, dict) else None
+    if isinstance(bps, list) and bps:
+        return tuple(str(b) for b in bps)
+    return None
+
+
 def apply_run_config_from_args(args: argparse.Namespace) -> KpmsApplyRunConfig:
     """Map :func:`parse_args` namespace to :class:`KpmsApplyRunConfig`."""
     aids = expand_filter_arg(args.animal_id)
     sess = expand_filter_arg(args.session)
     tr = expand_filter_arg(args.trial)
+    raw_bp = getattr(args, "use_bodyparts", None)
+    use_bodyparts = resolve_bodypart_selection(raw_bp)
     return KpmsApplyRunConfig(
         project_dir=Path(args.project_dir),
         model_name=args.model_name,
@@ -428,6 +431,7 @@ def apply_run_config_from_args(args: argparse.Namespace) -> KpmsApplyRunConfig:
         overwrite_results=not args.no_overwrite_results,
         pose_stream=args.pose_stream,
         apply_chunk_size=args.apply_chunk_size,
+        use_bodyparts=use_bodyparts,
     )
 
 
@@ -481,8 +485,13 @@ def run_kpms_apply(cfg: KpmsApplyRunConfig) -> dict[str, Any]:
         apply_chunk_size=cfg.apply_chunk_size,
     )
     cohort_db = resolve_cohort_db_path(manifests)
-    pre_cfg = KpmsPreprocessConfig(pose_stream=cfg.pose_stream, db_path=cohort_db)
     project_dir = resolve_kpms_project_dir(cfg.project_dir, cfg.pose_stream)
+    resolved_bodyparts = cfg.use_bodyparts or _load_fit_use_bodyparts(project_dir, cfg.model_name)
+    pre_cfg = KpmsPreprocessConfig(
+        pose_stream=cfg.pose_stream,
+        db_path=cohort_db,
+        use_bodyparts=resolved_bodyparts,
+    )
     prov_inputs = {
         "project_dir": str(project_dir),
         "kpms_root": str(cfg.project_dir),
@@ -512,10 +521,7 @@ def run_kpms_apply(cfg: KpmsApplyRunConfig) -> dict[str, Any]:
 
 
 def parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(
-        description="Apply a keypoint-MoSeq checkpoint to trials from a manifest CSV "
-        "(ORM preprocessing matches maze.kpms.fit)."
-    )
+    p = argparse.ArgumentParser(description="Apply a keypoint-MoSeq checkpoint to trials from a manifest CSV " "(ORM preprocessing matches maze.kpms.fit).")
     p.add_argument(
         "--manifest-csv",
         type=str,
@@ -564,10 +570,13 @@ def parse_args() -> argparse.Namespace:
         type=str,
         choices=POSE_STREAM_CHOICES,
         default="pose",
-        help=(
-            "Pose product only (default: pose). Legacy 'anatomical' alias accepted. "
-            "Resolves project dir to <project-dir>/pose/."
-        ),
+        help=("Pose product only (default: pose). Legacy 'anatomical' alias accepted. " "Resolves project dir to <project-dir>/pose/."),
+    )
+    p.add_argument(
+        "--use-bodyparts",
+        type=str,
+        default=None,
+        help=("Optional comma-separated ordered subset of bodyparts to apply " "(defaults to fit_summary.json use_bodyparts when present, else all H5 nodes)."),
     )
     return p.parse_args()
 

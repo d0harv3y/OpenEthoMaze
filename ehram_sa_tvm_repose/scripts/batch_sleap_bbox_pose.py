@@ -239,7 +239,9 @@ def run_boxes(
         str(pair.bboxes_npz),
     ]
     log_write(log_fp, f"[boxes] {pair.stem} cmd={' '.join(cmd)}", lock=log_lock)
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     if proc.stdout:
         log_write(log_fp, proc.stdout, lock=log_lock)
     if proc.stderr:
@@ -294,7 +296,9 @@ def run_pose(
     if not labeled:
         cmd.append("--no-labeled")
     log_write(log_fp, f"[pose] {pair.stem} cmd={' '.join(cmd)}", lock=log_lock)
-    proc = subprocess.run(cmd, check=False, capture_output=True, text=True)
+    proc = subprocess.run(
+        cmd, check=False, capture_output=True, text=True, encoding="utf-8", errors="replace"
+    )
     if proc.stdout:
         log_write(log_fp, proc.stdout, lock=log_lock)
     if proc.stderr:

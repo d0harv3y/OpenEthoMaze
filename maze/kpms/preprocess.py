@@ -28,6 +28,38 @@ _KPMS_CONF_THRESHOLD = 0.2
 _KPMS_MIN_POINTS_PER_FRAME = 3
 
 
+def _fill_remaining_nan_keypoints(
+    coordinates: np.ndarray,
+    confidences: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Replace any all-NaN keypoint entries left after time interpolation.
+
+    If a keypoint is NaN for every frame in a recording, linear interpolation
+    leaves it NaN, which causes ``sklearn.PCA`` inside ``kpms.init_model`` to
+    see 0 finite frames. Fill remaining non-finite entries with the per-frame
+    finite centroid (else 0.0) and zero their confidence so kpMS treats them as
+    unobserved missing data.
+    """
+    bad = ~np.isfinite(coordinates).all(axis=2)  # (T, K)
+    if not np.any(bad):
+        return coordinates, confidences
+    coords_out = coordinates.copy()
+    conf_out = confidences.copy()
+    good = ~bad
+    n_good = good.sum(axis=1)  # (T,)
+    sum_xy = np.where(good[:, :, None], coords_out, 0.0).sum(axis=1)  # (T, 2)
+    centroid = np.divide(
+        sum_xy,
+        n_good[:, None],
+        out=np.zeros((coords_out.shape[0], 2), dtype=coords_out.dtype),
+        where=n_good[:, None] > 0,
+    )
+    t_idx, k_idx = np.where(bad)
+    coords_out[t_idx, k_idx] = centroid[t_idx]
+    conf_out[t_idx, k_idx] = 0.0
+    return coords_out, conf_out
+
+
 def finalize_kpms_recording_tensors(
     coordinates: np.ndarray,
     confidences: np.ndarray,
@@ -61,7 +93,7 @@ def finalize_kpms_recording_tensors(
     )
     if key not in coords_map:
         return None
-    return coords_map[key], conf_map[key]
+    return _fill_remaining_nan_keypoints(coords_map[key], conf_map[key])
 
 
 def finalize_kpms_recording_with_frame_indices(
@@ -74,9 +106,7 @@ def finalize_kpms_recording_with_frame_indices(
     min_points_per_frame: int = _KPMS_MIN_POINTS_PER_FRAME,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray] | None:
     """Like :func:`finalize_kpms_recording_tensors` but also subset ``source_frame_indices``."""
-    if not (
-        coordinates.shape[0] == confidences.shape[0] == source_frame_indices.shape[0]
-    ):
+    if not (coordinates.shape[0] == confidences.shape[0] == source_frame_indices.shape[0]):
         raise ValueError("coordinates, confidences, and source_frame_indices lengths must match")
     from .apply import interpolate_nans_in_coordinates
 
@@ -89,9 +119,8 @@ def finalize_kpms_recording_with_frame_indices(
     if int(valid.sum()) < cfg.min_fragment_frames:
         return None
     fi = np.asarray(source_frame_indices, dtype=np.uint32)[valid]
-    coords_map[key] = coords_map[key][valid]
-    conf_map[key] = conf[valid]
-    return coords_map[key], conf_map[key], fi
+    xy_out, conf_out = _fill_remaining_nan_keypoints(coords_map[key][valid], conf[valid])
+    return xy_out, conf_out, fi
 
 
 def _manifest_input_h5_path(manifest: TrialManifest) -> Path | None:
@@ -134,6 +163,8 @@ class KpmsPreprocessConfig:
     pose_stream: PoseStream = "pose"
     #: Minimum keypoint confidence for frame retention (must match fit/apply).
     conf_threshold: float = _KPMS_CONF_THRESHOLD
+    #: Optional ordered subset of bodypart names to keep (default: all H5 nodes).
+    use_bodyparts: tuple[str, ...] | None = None
 
 
 def _effective_db_path(cfg: KpmsPreprocessConfig) -> Path:
@@ -176,6 +207,16 @@ def build_kpms_inputs(
             continue
 
         arr_xy, arr_conf, keep, names = loaded
+        if cfg.use_bodyparts:
+            name_to_idx = {str(n): i for i, n in enumerate(names)}
+            missing_bps = [b for b in cfg.use_bodyparts if b not in name_to_idx]
+            if missing_bps:
+                skipped.append(f"{trial_key}:missing_bodyparts({','.join(missing_bps[:3])})")
+                continue
+            sel = [name_to_idx[b] for b in cfg.use_bodyparts]
+            arr_xy = arr_xy[:, sel, :]
+            arr_conf = arr_conf[:, sel]
+            names = tuple(cfg.use_bodyparts)
         if bodyparts is None:
             bodyparts = list(names)
         elif list(names) != bodyparts:
@@ -191,9 +232,7 @@ def build_kpms_inputs(
         else:
             xy, cf = arr_xy[keep], arr_conf[keep]
 
-        finalized = finalize_kpms_recording_tensors(
-            xy, cf, cfg, conf_threshold=cfg.conf_threshold
-        )
+        finalized = finalize_kpms_recording_tensors(xy, cf, cfg, conf_threshold=cfg.conf_threshold)
         if finalized is None:
             skipped.append(f"{trial_key}:too_short_after_filter")
             continue
@@ -245,7 +284,14 @@ def _try_load_anatomical_tensors(
         )
         pose = load_anatomical_from_h5(canonical, key)
         if pose is not None:
-            arr_xy, arr_conf, keep, _names = _preprocess_h5_pose(pose, cfg)
+            arr_xy, arr_conf, keep, names = _preprocess_h5_pose(pose, cfg)
+            if cfg.use_bodyparts:
+                name_to_idx = {str(n): i for i, n in enumerate(names)}
+                if any(b not in name_to_idx for b in cfg.use_bodyparts):
+                    return None
+                sel = [name_to_idx[b] for b in cfg.use_bodyparts]
+                arr_xy = arr_xy[:, sel, :]
+                arr_conf = arr_conf[:, sel]
             return (
                 np.asarray(pose.frame_index, dtype=np.uint32),
                 arr_xy,

@@ -29,3 +29,4 @@ class KpmsApplyRunConfig:
     verbose: bool = True
     overwrite_results: bool = True
     apply_chunk_size: int | None = None
+    use_bodyparts: tuple[str, ...] | None = None

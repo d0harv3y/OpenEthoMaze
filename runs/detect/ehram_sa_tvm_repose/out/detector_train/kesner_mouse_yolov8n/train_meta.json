@@ -1,0 +1,12 @@
+{
+  "created_utc": "2026-12-15T18:12:10.674660+00:00",
+  "data": "C:\\Users\\d0harv3y\\Code\\OpenEthoMaze\\ehram_sa_tvm_repose\\out\\detector_labels\\kesner_mouse_yolo\\dataset.yaml",
+  "base_model": "yolov8n.pt",
+  "epochs": 80,
+  "imgsz": 640,
+  "batch": 8,
+  "device": "0",
+  "seed": 42,
+  "run_dir": "C:\\Users\\d0harv3y\\Code\\OpenEthoMaze\\runs\\detect\\ehram_sa_tvm_repose\\out\\detector_train\\kesner_mouse_yolov8n",
+  "best_pt": "C:\\Users\\d0harv3y\\Code\\OpenEthoMaze\\runs\\detect\\ehram_sa_tvm_repose\\out\\detector_train\\kesner_mouse_yolov8n\\weights\\best.pt"
+}
