@@ -223,22 +223,23 @@ if (-not $SkipSet.Contains("rat_land") -and $RatPoseRoot) {
     Invoke-Step -StepName "rat_land_analyze" -Exe $OemPython -CmdArgs $cmdArgs
 }
 
-# --- 4) Mouse: land SA-TVM pose + EHRAM_manifest.csv metadata + export mouse manifest CSV ---
+# --- 4) Mouse: land SA-TVM pose + EHRAM_manifest.csv metadata + Analyze (non-hab) + export mouse manifest CSV ---
 if (-not $SkipSet.Contains("mouse_land") -and $ParsedMouseCohorts.Count -gt 0) {
     $cmdArgs = @(
         (Join-Path $ScriptsDir "land_and_analyze_ehram.py"),
         "--species", "mouse",
         "--out-h5", $MouseH5,
         "--manifest-csv", $MouseCsv,
-        "--skip-analyze"
+        "--analyze"
     )
     if ($MouseManifest) { $cmdArgs += @("--mouse-manifest", $MouseManifest) }
+    if ($NoQc) { $cmdArgs += @("--no-qc") }
     foreach ($c in $ParsedMouseCohorts) {
         $cohortBoxes = Join-Path $MouseBoxesOutRoot $c.Name
         $cmdArgs += @("--cohort", "$($c.Name)=$cohortBoxes")
     }
     if ($Limit -gt 0) { $cmdArgs += @("--limit", "$Limit") }
-    Invoke-Step -StepName "mouse_land" -Exe $OemPython -CmdArgs $cmdArgs
+    Invoke-Step -StepName "mouse_land_analyze" -Exe $OemPython -CmdArgs $cmdArgs
 }
 
 # --- 5) kpMS pose-only fit + apply (Rats — sturman13 preset matched 1:1 with mouse by default; pass -RatKpmsBodyparts "" for all 27) ---

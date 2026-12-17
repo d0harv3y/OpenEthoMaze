@@ -45,7 +45,10 @@ if str(_REPO) not in sys.path:
 
 from ehram_sa_tvm_repose.sa_tvm_parts import SA_TVM_BODYPARTS
 from maze.controller.acquisition.h5_writer import compute_radial_arm_settings_payloads
-from maze.controller.acquisition.radial_arm.config import RadialArmControllerConfig
+from maze.controller.acquisition.radial_arm.config import (
+    RadialArmControllerConfig,
+    sync_ram_px_per_cm,
+)
 from maze.controller.acquisition.radial_arm.legacy_template import apply_legacy_template_config
 from maze.core.h5_layout import ensure_group, init_task_database
 from maze.core.tasks import ARENA_TYPE_RADIAL_ARM
@@ -84,6 +87,7 @@ class MouseAnimalMeta:
     sex: str | None
     condition: str | None
     escape_arm_0based: int | None
+    kesner_escape_arm_1based: int | None
     notes: str
 
 
@@ -104,6 +108,37 @@ class LandItem:
     is_habituation: bool = False
     cage: str | None = None
     notes: str | None = None
+    kesner_escape_arm_1based: int | None = None
+
+
+def kesner_arm_1based_to_oem_0based(arm_1based: int) -> int:
+    """Convert Kesner-lab 1..8 (West/9 o'clock = 1, CW) to OEM 0..7 (North/12 o'clock = 0, CW)."""
+    return (int(arm_1based) - 1 + 6) % 8
+
+
+def apply_kesner_mouse_template_config(cfg: RadialArmControllerConfig) -> None:
+    """Global calibrated RAM template for Kesner-lab 1440x1080 mouse EHRAM videos.
+
+    Tight hub fit to the 50.0 cm physical mouse hub (apothem = 244.2 px -> global
+    ``px_per_cm = 9.7680`` fitted across Coh1, Coh2, and Coh4). Arm length/hole
+    inset match image-plane projection; arm width (13.5 cm vs ~8.3 cm floor) and
+    hole radius (2.4 cm vs ~1.8 cm hole) include rotation-tolerance padding like
+    the rat ``LEGACY_RAM_TEMPLATE``.
+    """
+    t = cfg.radial_arm.template
+    t.center_midedge_to_midedge_cm = 50.0
+    t.arm_length_cm = 29.0
+    t.arm_width_cm = 13.5
+    t.arm_split_cm = 14.5
+    t.hole_radius_cm = 2.4
+    t.hole_inset_from_arm_end_cm = 2.6
+
+    c = cfg.radial_arm.calibration
+    c.template_center_x_px = 787.3
+    c.template_center_y_px = 548.2
+    c.template_rotation_deg = 4.44
+    c.apothem_px = 244.2
+    sync_ram_px_per_cm(cfg.radial_arm)
 
 
 def _normalize_cohort_key(raw: str) -> str:
@@ -134,10 +169,12 @@ def load_mouse_manifest(csv_path: Path) -> dict[tuple[str, str], MouseAnimalMeta
             condition = (row.get("Condition") or "").strip().upper() or None
             raw_arm = (row.get("Escape Arm") or "").strip()
             escape_0: int | None = None
+            kesner_1: int | None = None
             if raw_arm.isdigit():
                 arm_val = int(raw_arm)
-                # EHRAM_manifest.csv uses 1-based arms (1..8) -> 0-based exit_arm_index (0..7)
-                escape_0 = max(0, min(7, arm_val - 1 if 1 <= arm_val <= 8 else arm_val))
+                if 1 <= arm_val <= 8:
+                    kesner_1 = arm_val
+                    escape_0 = kesner_arm_1based_to_oem_0based(arm_val)
             notes = (row.get("Notes:") or row.get("Notes") or "").strip()
             out[(coh, raw_aid)] = MouseAnimalMeta(
                 cohort=coh,
@@ -146,6 +183,7 @@ def load_mouse_manifest(csv_path: Path) -> dict[tuple[str, str], MouseAnimalMeta
                 sex=sex,
                 condition=condition,
                 escape_arm_0based=escape_0,
+                kesner_escape_arm_1based=kesner_1,
                 notes=notes,
             )
     return out
@@ -324,9 +362,7 @@ def _discover_mouse_items(
             # Top-level folder under cohort pose root is always the session folder
             # (handles both flat Recovery/<stem>/ and nested Recovery/Animal A/<stem>/).
             rel_stem_parent = stem_dir.parent.relative_to(pose_root)
-            session_folder = (
-                rel_stem_parent.parts[0] if rel_stem_parent.parts else stem_dir.parent.name
-            )
+            session_folder = rel_stem_parent.parts[0] if rel_stem_parent.parts else stem_dir.parent.name
             session, is_hab = _normalize_mouse_session(session_folder)
             parsed = _parse_mouse_stem(stem)
             if parsed is None:
@@ -372,6 +408,7 @@ def _discover_mouse_items(
                     is_habituation=is_hab,
                     cage=meta.cage if meta and meta.cage else None,
                     notes=meta.notes if meta and meta.notes else None,
+                    kesner_escape_arm_1based=meta.kesner_escape_arm_1based if meta else None,
                 )
             )
     return items, unmatched_h5
@@ -437,15 +474,65 @@ def _seed_mouse_pose_group(db_path: Path, key: TrialKey, item: LandItem) -> None
         g.attrs["arena_type"] = ARENA_TYPE_RADIAL_ARM
         g.attrs["species"] = "mouse"
         g.attrs["fps"] = float(item.fps)
+        g.attrs["is_habituation"] = bool(item.is_habituation)
         if item.cohort:
             g.attrs["cohort"] = item.cohort
         if item.cage:
             g.attrs["cage"] = item.cage
         if item.escape_arm_0based is not None:
             g.attrs["exit_arm_index"] = int(item.escape_arm_0based)
+            g.attrs["escape_arm"] = int(item.escape_arm_0based)
             g.attrs["exit_number"] = int(item.escape_arm_0based) + 1
+        if item.kesner_escape_arm_1based is not None:
+            g.attrs["kesner_escape_arm"] = int(item.kesner_escape_arm_1based)
         if item.notes:
             g.attrs["manifest_notes"] = item.notes
+
+
+def _seed_mouse_trial_settings(db_path: Path, key: TrialKey, item: LandItem) -> None:
+    """Seed calibrated global Kesner mouse RAM settings for non-habituation trials."""
+    exit_idx = max(0, min(7, int(item.escape_arm_0based if item.escape_arm_0based is not None else 0)))
+
+    cfg = RadialArmControllerConfig()
+    apply_kesner_mouse_template_config(cfg)
+    cfg.radial_arm.exit_arm_index = exit_idx
+    trial_attrs, task_attrs, geometry_payload = compute_radial_arm_settings_payloads(
+        cfg,
+        timestamp=item.timestamp.isoformat() if item.timestamp else None,
+        phase=item.session,
+        run_mode="continuous",
+        trial_start_frame=0,
+        seek_to_frame=0,
+        ram_exit_arm_index=exit_idx,
+    )
+    with h5py.File(db_path, "a") as h5:
+        ensure_group(h5, key.path().lstrip("/"))
+
+    write_trial_settings(
+        db_path,
+        key,
+        arena_radius_px=float(trial_attrs["arena_radius_px"]),
+        px_per_cm=float(trial_attrs["px_per_cm"]),
+        arena_center_x_px=float(trial_attrs["arena_center_x_px"]),
+        arena_center_y_px=float(trial_attrs["arena_center_y_px"]),
+        stage=item.session,
+        color="black",
+        exit_number=int(trial_attrs["exit_number"]),
+        exit_x=float(trial_attrs["exit_x"]),
+        exit_y=float(trial_attrs["exit_y"]),
+        exit_radius_px=float(trial_attrs["exit_radius_px"]),
+        h5_fps=item.fps,
+        seek_to_frame=0,
+        trial_start_frame=0,
+    )
+    write_radial_arm_trial_settings(
+        db_path,
+        key,
+        trial_attrs=trial_attrs,
+        task_attrs=task_attrs,
+        geometry_payload=geometry_payload,
+    )
+    _seed_mouse_pose_group(db_path, key, item)
 
 
 def _parse_cohort_specs(specs: list[str], pose_root: Path | None, cohort_id: str) -> list[tuple[str, Path]]:
@@ -505,22 +592,14 @@ def main() -> int:
     out_h5 = args.out_h5.resolve()
     if out_h5.name.lower() == "ehram_results.h5":
         print(
-            "Refusing to write to archival basename 'ehram_results.h5'. "
-            "Use a dated filename (e.g. ehram_rat_sa_tvm_YYYYMMDD.h5).",
+            "Refusing to write to archival basename 'ehram_results.h5'. " "Use a dated filename (e.g. ehram_rat_sa_tvm_YYYYMMDD.h5).",
             file=sys.stderr,
         )
         return 2
 
     pose_subdir = args.pose_subdir or ("finetune" if args.species == "rat" else "stock")
     default_fps = args.default_fps if args.default_fps is not None else (29.22 if args.species == "rat" else 20.0)
-    run_analyze = (args.species == "rat") if args.analyze is None else bool(args.analyze)
-    if args.species == "mouse" and run_analyze:
-        print(
-            "Refusing mouse Analyze: calibrated mouse RAM template (px_per_cm + arm geometry) "
-            "is not locked yet. Run with --skip-analyze (default for mouse).",
-            file=sys.stderr,
-        )
-        return 2
+    run_analyze = True if args.analyze is None else bool(args.analyze)
 
     unmatched_h5: list[str] = []
     missing_from_pose: list[str] = []
@@ -552,8 +631,7 @@ def main() -> int:
         )
 
     print(
-        f"species={args.species} discovered={len(items)} unmatched_pose_h5={len(unmatched_h5)} "
-        f"missing_csv_rows={len(missing_from_pose)} analyze={run_analyze}",
+        f"species={args.species} discovered={len(items)} unmatched_pose_h5={len(unmatched_h5)} " f"missing_csv_rows={len(missing_from_pose)} analyze={run_analyze}",
         flush=True,
     )
     if args.limit > 0:
@@ -562,10 +640,7 @@ def main() -> int:
 
     if args.dry_run:
         for it in items[:20]:
-            print(
-                f"  {it.animal_id}/{it.session}/{it.trial}  sex={it.sex} cond={it.condition} "
-                f"arm0={it.escape_arm_0based} hab={it.is_habituation} fps={it.fps:.2f}"
-            )
+            print(f"  {it.animal_id}/{it.session}/{it.trial}  sex={it.sex} cond={it.condition} " f"arm0={it.escape_arm_0based} hab={it.is_habituation} fps={it.fps:.2f}")
         return 0
 
     if not items:
@@ -586,11 +661,7 @@ def main() -> int:
         meta_grp.attrs["created_utc"] = datetime.now(timezone.utc).isoformat()
         meta_grp.attrs["pose_source"] = "superanimal_topviewmouse"
 
-    manifest_csv = (
-        args.manifest_csv.resolve()
-        if args.manifest_csv
-        else out_h5.with_suffix(".manifest.csv")
-    )
+    manifest_csv = args.manifest_csv.resolve() if args.manifest_csv else out_h5.with_suffix(".manifest.csv")
 
     n_pose_written = n_pose_skip = n_analyze_ok = n_analyze_skip = n_analyze_err = 0
     seen_animals: set[str] = set()
@@ -600,6 +671,8 @@ def main() -> int:
         key = TrialKey(item.animal_id, item.session, item.trial)
         if args.species == "rat":
             _seed_rat_trial_settings(out_h5, key, item)
+        elif run_analyze and not item.is_habituation:
+            _seed_mouse_trial_settings(out_h5, key, item)
         else:
             _seed_mouse_pose_group(out_h5, key, item)
 
@@ -661,7 +734,7 @@ def main() -> int:
             exit_number=exit_num_1based,
         )
 
-        if run_analyze:
+        if run_analyze and not item.is_habituation:
             with h5py.File(out_h5, "r") as h5:
                 already_analyzed = "ambulation_metrics" in h5[key.path().lstrip("/")]
             if already_analyzed and not args.overwrite_analyze:
@@ -678,12 +751,14 @@ def main() -> int:
                 else:
                     n_analyze_err += 1
                     print(f"  WARN analyze failed: {key.path()}", flush=True)
+        elif run_analyze and item.is_habituation:
+            # Habituation trials stay pose-only per protocol
+            n_analyze_skip += 1
 
         manifests.append(manifest)
         if i % 25 == 0 or i == len(items):
             print(
-                f"[{i}/{len(items)}] pose_w={n_pose_written} pose_s={n_pose_skip} "
-                f"an_ok={n_analyze_ok} an_s={n_analyze_skip} an_err={n_analyze_err}",
+                f"[{i}/{len(items)}] pose_w={n_pose_written} pose_s={n_pose_skip} " f"an_ok={n_analyze_ok} an_s={n_analyze_skip} an_err={n_analyze_err}",
                 flush=True,
             )
 
