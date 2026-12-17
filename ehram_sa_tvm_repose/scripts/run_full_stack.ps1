@@ -7,11 +7,9 @@ Chains:
   1. yolo       : Natural YOLO boxes on each mouse cohort (OEM venv, GPU, skip-existing)
   2. mouse_pose : Stock zero-shot SA-TVM pose on all mouse cohorts (DLC CUDA venv, GPU, skip-existing)
   3. rat_land   : Land rat SA-TVM pose into dated rat H5 + OEM Analyze + rat manifest CSV
-  4. mouse_land : Land mouse SA-TVM pose + EHRAM_manifest.csv metadata into dated mouse H5 + mouse manifest CSV
-  5. rat_kpms          : Pose-only kpMS fit + apply on dated rat H5 (sturman13 13-keypoint preset by default, matched 1:1 with mouse)
-  6. rat_sturman_bouts : 40-D Sturman skeleton bout feature CSV aligned to rat kpMS results_apply.h5
-  7. mouse_kpms        : Pose-only kpMS fit + apply on dated mouse H5 (sturman13 13-keypoint preset by default, matched 1:1 with rat)
-  8. mouse_sturman_bouts: 40-D Sturman skeleton bout feature CSV aligned to mouse kpMS results_apply.h5
+  4. mouse_land : Land mouse SA-TVM pose + EHRAM_manifest.csv metadata + Analyze (non-hab) + mouse manifest CSV
+  5. rat_kpms   : Per-trial multi-worker kpMS fit (sturman13 + grilling params) + merged 40-D Sturman bout CSV
+  6. mouse_kpms : Per-trial multi-worker kpMS fit (sturman13 + grilling params) + merged 40-D Sturman bout CSV
 
 IMPORTANT:
   - Uses OEM .venv\Scripts\python.exe directly (NOT `uv run --extra ...`) so uv never
@@ -47,10 +45,13 @@ param(
     [int]$Limit = 0,
     [int]$PoseBatchSize = 8,
     [double]$MouseMinBoxSide = 24.0,
-    [int]$KpmsMaxTrials = 300,
-    [int]$KpmsStage1Iters = 0,
-    [int]$KpmsStage2Iters = 0,
-    [int]$KpmsApplyIters = 50,
+    [int]$KpmsWorkers = 12,
+    [int]$KpmsStage1Iters = 50,
+    [int]$KpmsStage2Iters = 200,
+    [double]$KpmsStage1Kappa = 1e7,
+    [double]$KpmsStage2Kappa = 1e4,
+    [int]$KpmsNlags = 3,
+    [int]$KpmsNumStates = 100,
     [string]$RatKpmsBodyparts = "sturman13",
     [int]$RatKpmsLatentDim = 10,
     [double]$RatKpmsConfThreshold = 0.3,
@@ -242,91 +243,52 @@ if (-not $SkipSet.Contains("mouse_land") -and $ParsedMouseCohorts.Count -gt 0) {
     Invoke-Step -StepName "mouse_land_analyze" -Exe $OemPython -CmdArgs $cmdArgs
 }
 
-# --- 5) kpMS pose-only fit + apply (Rats — sturman13 preset matched 1:1 with mouse by default; pass -RatKpmsBodyparts "" for all 27) ---
+# --- 5) Per-trial multi-worker kpMS fit + 40-D Sturman bout CSV (Rats) ---
 if (-not $SkipSet.Contains("rat_kpms") -and ($DryRun -or (Test-Path $RatCsv))) {
-    $ratModel = "ehram_rat_sa_tvm_$DateTag"
-    $fitArgs = @(
-        "-m", "maze.kpms.fit",
-        "--manifest-csv", $RatCsv,
-        "--project-dir", $RatKpmsDir,
-        "--model-name", $ratModel,
-        "--max-trials", "$KpmsMaxTrials",
-        "--random-seed", "$RandomSeed",
-        "--balance-by", "sex,condition",
-        "--no-enrich-labels",
-        "--force-new"
-    )
-    if ($RatKpmsBodyparts) { $fitArgs += @("--use-bodyparts", $RatKpmsBodyparts) }
-    if ($RatKpmsLatentDim -gt 0) { $fitArgs += @("--latent-dim", "$RatKpmsLatentDim") }
-    if ($RatKpmsConfThreshold -gt 0) { $fitArgs += @("--conf-threshold", "$RatKpmsConfThreshold") }
-    if ($KpmsStage1Iters -gt 0) { $fitArgs += @("--stage1-iters", "$KpmsStage1Iters") }
-    if ($KpmsStage2Iters -gt 0) { $fitArgs += @("--stage2-iters", "$KpmsStage2Iters") }
-    Invoke-Step -StepName "rat_kpms_fit" -Exe $OemPython -CmdArgs $fitArgs
-
-    $applyArgs = @(
-        "-m", "maze.kpms.apply",
-        "--manifest-csv", $RatCsv,
-        "--project-dir", $RatKpmsDir,
-        "--model-name", $ratModel,
-        "--num-iters", "$KpmsApplyIters",
-        "--no-enrich-labels"
-    )
-    if ($RatKpmsBodyparts) { $applyArgs += @("--use-bodyparts", $RatKpmsBodyparts) }
-    Invoke-Step -StepName "rat_kpms_apply" -Exe $OemPython -CmdArgs $applyArgs
-
     $ratSturmanCsv = Join-Path $ResultsDir "ehram_rat_sturman_bouts_$DateTag.csv"
-    $ratResultsH5 = Join-Path $RatKpmsDir "pose\$ratModel\results_apply.h5"
-    $stArgs = @(
-        "-m", "maze.cli.sturman_bouts",
+    $ratArgs = @(
+        "-m", "maze.cli.kpms_per_trial",
         "--manifest-csv", $RatCsv,
-        "--results-h5", $ratResultsH5,
-        "--out-csv", $ratSturmanCsv
+        "--out-root", $RatKpmsDir,
+        "--out-csv", $ratSturmanCsv,
+        "--workers", "$KpmsWorkers",
+        "--random-seed", "$RandomSeed",
+        "--nlags", "$KpmsNlags",
+        "--num-states", "$KpmsNumStates",
+        "--stage1-kappa", "$KpmsStage1Kappa",
+        "--stage2-kappa", "$KpmsStage2Kappa",
+        "--stage1-iters", "$KpmsStage1Iters",
+        "--stage2-iters", "$KpmsStage2Iters"
     )
-    Invoke-Step -StepName "rat_sturman_bouts" -Exe $OemPython -CmdArgs $stArgs
+    if ($RatKpmsBodyparts) { $ratArgs += @("--use-bodyparts", $RatKpmsBodyparts) }
+    if ($RatKpmsLatentDim -gt 0) { $ratArgs += @("--latent-dim", "$RatKpmsLatentDim") }
+    if ($RatKpmsConfThreshold -gt 0) { $ratArgs += @("--conf-threshold", "$RatKpmsConfThreshold") }
+    if ($Limit -gt 0) { $ratArgs += @("--limit", "$Limit") }
+    Invoke-Step -StepName "rat_kpms_per_trial" -Exe $OemPython -CmdArgs $ratArgs
 }
 
-# --- 6) kpMS pose-only fit + apply (Mice — Sturman 13-keypoint SA-TVM preset matched 1:1 with rat) ---
+# --- 6) Per-trial multi-worker kpMS fit + 40-D Sturman bout CSV (Mice) ---
 if (-not $SkipSet.Contains("mouse_kpms") -and ($DryRun -or (Test-Path $MouseCsv))) {
-    $mouseModel = "ehram_mouse_sa_tvm_$DateTag"
-    $mouseBalance = if ($MouseManifest) { "sex,condition,cohort" } else { "cohort,session" }
-    $fitArgs = @(
-        "-m", "maze.kpms.fit",
-        "--manifest-csv", $MouseCsv,
-        "--project-dir", $MouseKpmsDir,
-        "--model-name", $mouseModel,
-        "--max-trials", "$KpmsMaxTrials",
-        "--random-seed", "$RandomSeed",
-        "--balance-by", $mouseBalance,
-        "--no-enrich-labels",
-        "--force-new"
-    )
-    if ($MouseKpmsBodyparts) { $fitArgs += @("--use-bodyparts", $MouseKpmsBodyparts) }
-    if ($MouseKpmsLatentDim -gt 0) { $fitArgs += @("--latent-dim", "$MouseKpmsLatentDim") }
-    if ($MouseKpmsConfThreshold -gt 0) { $fitArgs += @("--conf-threshold", "$MouseKpmsConfThreshold") }
-    if ($KpmsStage1Iters -gt 0) { $fitArgs += @("--stage1-iters", "$KpmsStage1Iters") }
-    if ($KpmsStage2Iters -gt 0) { $fitArgs += @("--stage2-iters", "$KpmsStage2Iters") }
-    Invoke-Step -StepName "mouse_kpms_fit" -Exe $OemPython -CmdArgs $fitArgs
-
-    $applyArgs = @(
-        "-m", "maze.kpms.apply",
-        "--manifest-csv", $MouseCsv,
-        "--project-dir", $MouseKpmsDir,
-        "--model-name", $mouseModel,
-        "--num-iters", "$KpmsApplyIters",
-        "--no-enrich-labels"
-    )
-    if ($MouseKpmsBodyparts) { $applyArgs += @("--use-bodyparts", $MouseKpmsBodyparts) }
-    Invoke-Step -StepName "mouse_kpms_apply" -Exe $OemPython -CmdArgs $applyArgs
-
     $mouseSturmanCsv = Join-Path $ResultsDir "ehram_mouse_sturman_bouts_$DateTag.csv"
-    $mouseResultsH5 = Join-Path $MouseKpmsDir "pose\$mouseModel\results_apply.h5"
-    $stArgs = @(
-        "-m", "maze.cli.sturman_bouts",
+    $mouseArgs = @(
+        "-m", "maze.cli.kpms_per_trial",
         "--manifest-csv", $MouseCsv,
-        "--results-h5", $mouseResultsH5,
-        "--out-csv", $mouseSturmanCsv
+        "--out-root", $MouseKpmsDir,
+        "--out-csv", $mouseSturmanCsv,
+        "--workers", "$KpmsWorkers",
+        "--random-seed", "$RandomSeed",
+        "--nlags", "$KpmsNlags",
+        "--num-states", "$KpmsNumStates",
+        "--stage1-kappa", "$KpmsStage1Kappa",
+        "--stage2-kappa", "$KpmsStage2Kappa",
+        "--stage1-iters", "$KpmsStage1Iters",
+        "--stage2-iters", "$KpmsStage2Iters"
     )
-    Invoke-Step -StepName "mouse_sturman_bouts" -Exe $OemPython -CmdArgs $stArgs
+    if ($MouseKpmsBodyparts) { $mouseArgs += @("--use-bodyparts", $MouseKpmsBodyparts) }
+    if ($MouseKpmsLatentDim -gt 0) { $mouseArgs += @("--latent-dim", "$MouseKpmsLatentDim") }
+    if ($MouseKpmsConfThreshold -gt 0) { $mouseArgs += @("--conf-threshold", "$MouseKpmsConfThreshold") }
+    if ($Limit -gt 0) { $mouseArgs += @("--limit", "$Limit") }
+    Invoke-Step -StepName "mouse_kpms_per_trial" -Exe $OemPython -CmdArgs $mouseArgs
 }
 
 Write-Host "`nALL REQUESTED STEPS COMPLETE. ResultsDir=$ResultsDir" -ForegroundColor Green
